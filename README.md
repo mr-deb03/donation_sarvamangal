@@ -34,7 +34,7 @@ restarts. None of it is in a production build.
 | --- | --- |
 | `VITE_API_BASE_URL` | The sarvam_donation_management API. Test: `https://api-test-donation.sarvamangaleducationtrust.org`. Local: `http://localhost:9997`. |
 | `VITE_EASEBUZZ_ENV` | `test` or `prod`. **Must match the API's `payment_config.yaml`** (`testpay.easebuzz.in` = test, `pay.easebuzz.in` = prod). |
-| `VITE_MAIN_SITE_URL` | The main website. Logo, "Back to website" and the policy links go here. |
+| `VITE_MAIN_SITE_URL` | The main website. "Back to website" and the policy links go here. The logo, for now, goes to `https://sarvamangaleducationtrust.vercel.app/` instead (`mainSite.logo` in `src/config.ts`, owner's call, 29 Nov 2026). |
 
 All three are baked into the build (they're public). Set them in the host's build settings for production.
 
@@ -94,7 +94,7 @@ answer it with a 303 to `/receipt/:id`; on Apache, `.htaccess` serves the app fo
 | Register a donor | `POST /donor/api/v1/register_donor_by_mobile/` | **New.** `{first_name, middle_name, last_name, mobile, pan_no?, address, city, state, pincode}` (all three names required; for a new donor all four address parts too — address up to 200 characters, city up to 60, 6-digit pincode, a state from the API's `INDIAN_STATES_LIST`, 255 characters in all, else `INVALID_ADDRESS`) → `{status: "registered" \| "pending"}`. Writes `donors_registration`; never registers a mobile (or PAN) twice. A PAN here only finds an existing donor — it isn't stored. |
 | Create the donation | `POST /donation_online/api/v1/create_donation_by_mobile/` | **New.** `{mobile, amount, purpose_of_donation, pan_no?}` → the `donation_online` row. Enforces the PAN rule (`errorCode: PAN_REQUIRED`); a PAN given is kept on the donation (`pan_no`), refused if it's another donor's. |
 | Start Easebuzz | `POST /payment_integration/api/v1/easebuzz_checkout` | Existing, **changed**: charges the donation's saved amount — refuses a different one (`AMOUNT_MISMATCH`), an unknown donation (`DONATION_NOT_FOUND`) or one already paid (`ALREADY_PAID`). When Easebuzz is down, slow (15 s) or refuses, answers `EASEBUZZ_UNREACHABLE` / `EASEBUZZ_TIMEOUT` / `EASEBUZZ_ERROR` (HTTP 502) — before, an unreachable Easebuzz crashed the whole API process. |
-| Payment status | `GET /donation_online/api/v1/get_donation_online/:id/` | Existing. Updated by Easebuzz's webhook + the API's scheduler. |
+| Payment status | `GET /donation_online/api/v1/get_donation_online/:id/` | Existing. Updated by Easebuzz's webhook + the API's scheduler (which also asks Easebuzz about payments the webhook missed). |
 
 The three new endpoints live in `sarvam_donation_management/src/donor/` and `src/donation_online/`; the shared rules
 (PAN at ₹1,000 or more, financial year, mobile matching, PAN hand-over) are in `src/donor/donor_by_mobile_helpers.js`.
@@ -116,8 +116,21 @@ How the data lands:
   make the insert fail on every run (no Donor ID, ever), so the API refuses an address over 255 characters in all.
 - Easebuzz's webhook (`easebuzz_webhook.js`) writes `easebuzz_payments` and marks the donation `success` / `failed`;
   the scheduler (every 5 s) copies any result the webhook missed. On success both hand the donation's PAN to the
-  donor if they have none (`applyDonationPan`). **Without the webhook nothing is ever confirmed** — the scheduler
-  only reads what the webhook saved.
+  donor if they have none (`applyDonationPan`).
+- **If the webhook never arrives**, the scheduler asks Easebuzz itself (`src/payment_integration/easebuzz_status_check.js`,
+  Nov 2026). Every 30 s it looks for orders from the last 24 hours whose donation isn't paid and that have no final
+  status from the webhook. It asks Easebuzz's Transaction API about each one (`POST <dashboard>/transaction/v2/retrieve`,
+  hash `sha512(key|txnid|salt)`; the dashboard is `testdashboard.easebuzz.in` for test keys and `dashboard.easebuzz.in` for
+  live ones, or `EASEBUZZ_DASHBOARD_URL` in `payment_config.yaml`). It asks first a minute after checkout, then every
+  minute up to 20 minutes, every 10 minutes up to 2 hours, then hourly. It records the answer as the webhook would
+  (`easebuzz_payments` and `donation_online`, with `created_by` / `updated_by = easebuzz_status_check`):
+  - a **success** at once, if the order id and the amount match the order;
+  - **pending** changes nothing;
+  - a **failure or cancellation** only once the order is 30 minutes old (the donor may still be in the payment
+    window), and only turns a still-pending donation to `failed`. A later success still wins.
+
+  So a missed webhook delays a donor's acknowledgement by about a minute instead of holding it back for good. The
+  scheduler's log shows each question: `💳 Easebuzz status check: <order> → …`.
 - Easebuzz may report an order more than once as it settles (`pending`, then `success` or `failure`). `pending` /
   `initiated` leave the donation pending (`helpers.isEasebuzzPending`, in the webhook and the scheduler); a later
   status replaces the stored one, and a recorded `success` is never overwritten. (Before Nov 2026 the first report
@@ -155,7 +168,8 @@ The form needs the three new endpoints. Until the API server has them, every pay
    src/donation_online/create_donation_by_mobile.js  (new)
    src/payment_integration/easebuzz_checkout.js      (changed — charges the saved amount; survives Easebuzz being down)
    src/payment_integration/easebuzz_webhook.js       (changed — failed and pending payments; PAN hand-over)
-   maintenance_job_scheduler.js                      (changed — PAN hand-over; pending payments)
+   src/payment_integration/easebuzz_status_check.js  (new — asks Easebuzz when the webhook is missed)
+   maintenance_job_scheduler.js                      (changed — PAN hand-over; pending payments; runs the status check)
    ```
 
 3. **Check** `APP_BASE_DOMAIN` in the server's `appconfig/<env>/env_config.yaml` is this app's address
@@ -168,7 +182,10 @@ The form needs the three new endpoints. Until the API server has them, every pay
 4. **Restart** the API (`app.js`) and the scheduler (`maintenance_job_scheduler.js`, same database — it issues
    Donor IDs and records payments).
 5. **Easebuzz dashboard** → webhook URL = `<api>/payment_integration/api/v1/easebuzz_webhook/`, for the same
-   environment (test or prod) as the keys in `payment_config.yaml`.
+   environment (test or prod) as the keys in `payment_config.yaml`. The status check covers a missed webhook, but
+   only after a minute or more, so set the webhook anyway. After a test payment, the scheduler's log should show
+   `💳 Easebuzz status check:` lines. If they say "no payment yet (…)" for an order you paid, Easebuzz's message in
+   the brackets gives the reason (a wrong key or hash, for example).
 
 Check: `GET <api>/donor/api/v1/get_donor_status_by_mobile/?mobile=9876543210` should answer with JSON, not
 "Cannot GET" — the test API still answered "Cannot GET" on 23 Nov 2026.
