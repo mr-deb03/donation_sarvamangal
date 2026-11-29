@@ -8,9 +8,11 @@ import { trust } from "@/config";
 
 import { formatAmount } from "./format";
 
+/**
+ * Only for a payment the API has recorded as successful (donation_online.payment_status =
+ * "success") — never on Easebuzz's word alone (the receipt page waits for the record).
+ */
 export interface Acknowledgement {
-  /** confirmed = the API recorded the payment; received = Easebuzz said success, API not yet updated. */
-  status: "confirmed" | "received";
   donorName: string;
   donorId: string;
   date: string;
@@ -97,13 +99,8 @@ export async function downloadAcknowledgementPdf(a: Acknowledgement) {
   y += 7;
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
-  if (a.status === "confirmed") {
-    doc.setTextColor(...SUCCESS);
-    doc.text("Payment confirmed", M, y);
-  } else {
-    doc.setTextColor(...MUTED);
-    doc.text("Payment received by Easebuzz - confirmation pending", M, y);
-  }
+  doc.setTextColor(...SUCCESS);
+  doc.text("Payment confirmed", M, y);
 
   // Amount panel.
   y += 7;

@@ -10,15 +10,16 @@
  *
  * Like the real API: a PAN given with a donation stays on it and reaches the donor only when
  * the (simulated) payment succeeds; registration never stores a PAN; the status check says
- * nothing personal beyond whether the amount asked about needs a PAN; checkout charges the
- * donation's own amount.
+ * nothing personal beyond the registered name and whether the amount asked about needs a PAN;
+ * checkout charges the donation's own amount.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Plugin } from "vite";
 
-const PAN_REQUIRED_FROM = 1000;
-const MOBILE_RE = /^[6-9]\d{9}$/;
+import { INDIAN_STATES } from "../src/lib/reference";
+
+const PAN_REQUIRED_FROM = 1000;const MOBILE_RE = /^[6-9]\d{9}$/;
 const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const NAME_RE = /^[A-Za-z][A-Za-z .'-]{0,49}$/;
 
@@ -27,6 +28,8 @@ interface Donor {
   name: string;
   mobile: string;
   pan: string | null;
+  /** donors.address — the parts joined with ", " (the scheduler's syncDonorsFromRegistration). */
+  address: string;
 }
 interface Donation {
   id: number;
@@ -42,6 +45,13 @@ interface Donation {
   easepayid?: string;
 }
 
+/** helpers.nameParts on a full name: first word, last word, and whatever is between. */
+function nameParts(full: string) {
+  const words = full.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  return { first_name: words[0], middle_name: words.slice(1, -1).join(" "), last_name: words.length > 1 ? words[words.length - 1] : "" };
+}
+
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 function financialYear() {
   const [y, m] = today().split("-").map(Number);
@@ -53,11 +63,11 @@ export function mockApi(): Plugin {
   let donorSeq = 1;
   let donationSeq = 1000;
   const donors = new Map<string, Donor>();
-  const pendingRegs = new Map<string, { readyAt: number; name: string }>();
+  const pendingRegs = new Map<string, { readyAt: number; name: string; address: string }>();
   const donations = new Map<number, Donation>();
 
-  const addDonor = (mobile: string, name: string, pan: string | null) => {
-    const donor = { donorId: `SET023A${String(donorSeq++).padStart(6, "0")}`, name: name.toLowerCase(), mobile, pan };
+  const addDonor = (mobile: string, name: string, pan: string | null, address = "") => {
+    const donor = { donorId: `SET023A${String(donorSeq++).padStart(6, "0")}`, name: name.toLowerCase(), mobile, pan, address };
     donors.set(mobile, donor);
     return donor;
   };
@@ -69,7 +79,7 @@ export function mockApi(): Plugin {
   const runScheduler = () => {
     for (const [mobile, reg] of pendingRegs) {
       if (reg.readyAt <= Date.now()) {
-        addDonor(mobile, reg.name, null);
+        addDonor(mobile, reg.name, null, reg.address);
         pendingRegs.delete(mobile);
       }
     }
@@ -116,9 +126,12 @@ export function mockApi(): Plugin {
         return send(res, 400, null, "INVALID_AMOUNT", "Enter an amount in whole rupees");
       }
       const donor = donors.get(mobile);
+      const pending = donor ? undefined : pendingRegs.get(mobile);
       return send(res, 200, {
         registered: !!donor,
-        registration_pending: !donor && pendingRegs.has(mobile),
+        registration_pending: !!pending,
+        // helpers.nameParts: the registered name, for the form to prefill read-only.
+        name: nameParts(donor?.name ?? pending?.name ?? ""),
         pan_required: amountParam ? panRequired(donor, amount) : null,
         financial_year: financialYear().label,
         pan_required_from: PAN_REQUIRED_FROM,
@@ -136,8 +149,20 @@ export function mockApi(): Plugin {
       if (!MOBILE_RE.test(mobile)) return send(res, 400, null, "INVALID_MOBILE", "Enter a valid 10-digit mobile number");
       if (pan && !PAN_RE.test(pan)) return send(res, 400, null, "INVALID_PAN", "PAN must be in the format ABCDE1234F");
       if (findDonor(mobile, pan)) return send(res, 200, { status: "registered" });
+      if (pendingRegs.has(mobile)) return send(res, 200, { status: "pending" });
+      // helpers.normaliseAddress: a new donor's address line, city, state and pincode, all required;
+      // donors.address = "<address>, <city>, <state>, <pincode>", at most 255 characters.
+      const [line, city, state, pincode] = ["address", "city", "state", "pincode"].map((f) => str(f).replace(/\s+/g, " "));
+      if (!line || line.length > 200) return send(res, 400, null, "INVALID_ADDRESS", "Address is required (up to 200 characters)");
+      if (!city || city.length > 60) return send(res, 400, null, "INVALID_ADDRESS", "City / town is required (up to 60 characters)");
+      if (!/^[1-9]\d{5}$/.test(pincode)) return send(res, 400, null, "INVALID_ADDRESS", "Enter a 6-digit pincode");
+      if (!(INDIAN_STATES as readonly string[]).includes(state)) return send(res, 400, null, "INVALID_ADDRESS", "Choose a state from the list");
+      const address = [line, city, state, pincode].join(", ");
+      if (address.length > 255) {
+        return send(res, 400, null, "INVALID_ADDRESS", "The address is too long — please keep it to 255 characters in all");
+      }
       // The PAN only finds an existing donor; it isn't stored with a new registration.
-      if (!pendingRegs.has(mobile)) pendingRegs.set(mobile, { readyAt: Date.now() + 3000, name: names.join(" ") });
+      pendingRegs.set(mobile, { readyAt: Date.now() + 3000, name: names.join(" "), address });
       return send(res, 200, { status: "pending" });
     }
 

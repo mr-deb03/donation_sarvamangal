@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
 
 import { cleanAmount } from "@/lib/format";
-import type { DonorForm } from "@/lib/pending";
+import { EMPTY_DONOR_FORM, type DonorForm } from "@/lib/pending";
 import { causeFromParam, DEFAULT_CAUSE } from "@/lib/reference";
 import { amountError } from "@/lib/validation";
 
@@ -13,7 +13,6 @@ export interface DonateLocationState {
   resume?: { form: DonorForm; amount: number | null; cause: string };
 }
 
-const EMPTY_FORM: DonorForm = { firstName: "", middleName: "", lastName: "", mobile: "" };
 
 /**
  * The main site's Donate buttons link here with ?amount=1500&cause=health
@@ -34,7 +33,8 @@ export function DonatePage() {
   const [initial] = useState<DonateFormInitial>(() => ({
     amount: resume?.amount ? String(resume.amount) : amountFromLink(params),
     cause: causeFromParam(resume ? resume.cause : params.get("cause")) ?? DEFAULT_CAUSE,
-    form: resume?.form ?? EMPTY_FORM,
+    // A payment saved before the address fields existed has none — start those blank.
+    form: { ...EMPTY_DONOR_FORM, ...resume?.form },
   }));
 
   return (

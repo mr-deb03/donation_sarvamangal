@@ -1,13 +1,13 @@
-import { CircleAlert, CircleCheck, IdCard, LoaderCircle, Lock, UserPlus } from "lucide-react";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { CircleAlert, CircleCheck, IdCard, LoaderCircle, Lock, Smartphone, UserPlus } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
-import { TextField } from "@/components/ui/Field";
+import { SelectField, TextAreaField, TextField } from "@/components/ui/Field";
 import { Rupees } from "@/components/ui/Rupees";
 import { describedBy, errorId, inputClasses } from "@/components/ui/styles";
-import { EASEBUZZ_ENV, mainSite, trust } from "@/config";
+import { API_BASE_URL, EASEBUZZ_ENV, mainSite, trust } from "@/config";
 import {
   ApiError,
   createDonationByMobile,
@@ -24,18 +24,44 @@ import { cn } from "@/lib/cn";
 import { isGatewayPending, isGatewaySuccess, openEasebuzzCheckout } from "@/lib/easebuzz";
 import { cleanAmount, displayFinancialYear, financialYearLabel, titleCase } from "@/lib/format";
 import { recordGatewayResponse, savePending, type DonorForm } from "@/lib/pending";
-import { CAUSES, PAN_REQUIRED_FROM, SUGGESTED_AMOUNTS, type Cause } from "@/lib/reference";
-import { amountError, cleanDigits, cleanPan, mobileError, nameError, panError } from "@/lib/validation";
+import { CAUSES, INDIAN_STATES, PAN_REQUIRED_FROM, SUGGESTED_AMOUNTS, type Cause } from "@/lib/reference";
+import {
+  ADDRESS_LINE_MAX,
+  ADDRESS_MAX,
+  addressPartError,
+  CITY_MAX,
+  amountError,
+  cleanDigits,
+  cleanPan,
+  mobileError,
+  nameError,
+  panError,
+  pincodeError,
+} from "@/lib/validation";
 
 import { GiftSummary } from "./GiftSummary";
 import { useDonorStatus } from "./useDonorStatus";
 
 type Phase = "idle" | "registering" | "preparing" | "checkout";
-type Field = "firstName" | "middleName" | "lastName" | "mobile" | "amount" | "pan" | "declaration";
+/** Every form field, plus "addressTotal" for the whole address being too long. */
+type Field = keyof DonorForm | "amount" | "pan" | "addressTotal" | "declaration";
 type Errors = Partial<Record<Field, string>>;
 
 /** Fields in page order, so the first error gets focus. */
-const ORDER: Field[] = ["amount", "firstName", "middleName", "lastName", "mobile", "pan", "declaration"];
+const ORDER: Field[] = [
+  "amount",
+  "mobile",
+  "firstName",
+  "middleName",
+  "lastName",
+  "pan",
+  "address",
+  "city",
+  "pincode",
+  "state",
+  "addressTotal",
+  "declaration",
+];
 const FIELD_ID: Record<Field, string> = {
   amount: "don-amount",
   firstName: "don-first",
@@ -43,8 +69,47 @@ const FIELD_ID: Record<Field, string> = {
   lastName: "don-last",
   mobile: "don-mobile",
   pan: "don-pan",
+  address: "don-address",
+  city: "don-city",
+  pincode: "don-pincode",
+  state: "don-state",
+  addressTotal: "don-address",
   declaration: "don-declaration",
 };
+
+/**
+ * A new donor's address as the API's scheduler will store it in donors.address:
+ * "<address>, <city>, <state>, <pincode>" (spaces and line breaks tidied, as the API does).
+ */
+const joinedAddress = (f: DonorForm) =>
+  [f.address, f.city, f.state, f.pincode].map((part) => part.trim().replace(/\s+/g, " ")).join(", ");
+
+function nameErrors(f: DonorForm): Errors {
+  return {
+    firstName: nameError(f.firstName, "first name") || undefined,
+    middleName: nameError(f.middleName, "middle name") || undefined,
+    lastName: nameError(f.lastName, "surname") || undefined,
+  };
+}
+
+const NAME_FIELDS = [
+  { key: "firstName", part: "first_name", id: "don-first", label: "First name", what: "first name", autoComplete: "given-name" },
+  { key: "middleName", part: "middle_name", id: "don-middle", label: "Middle name", what: "middle name", autoComplete: "additional-name" },
+  { key: "lastName", part: "last_name", id: "don-last", label: "Surname", what: "surname", autoComplete: "family-name" },
+] as const;
+
+function addressErrors(f: DonorForm): Errors {
+  const found: Errors = {
+    address: addressPartError(f.address, "address") || undefined,
+    city: addressPartError(f.city, "city or town") || undefined,
+    pincode: pincodeError(f.pincode) || undefined,
+    state: f.state ? undefined : "Choose your state.",
+  };
+  if (!Object.values(found).some(Boolean) && joinedAddress(f).length > ADDRESS_MAX) {
+    found.addressTotal = `Your address is too long — please shorten it to ${ADDRESS_MAX} characters in all (with city, state and pincode).`;
+  }
+  return found;
+}
 
 /** A pill — the cause choices and the suggested amounts share it. */
 const pill = (on: boolean) =>
@@ -91,18 +156,39 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
   // the API has said so — on the mobile check, or on PAN_REQUIRED when the donation is created.
   // The form never guesses: a donor with a PAN on file is never asked.
   const panNeeded = panForGift === true || (serverWantsPan?.mobile === form.mobile && serverWantsPan.amount === amount);
+  // Mobile number first: the API says whether it's a known donor (or one whose Donor ID is on its
+  // way), and the name registered to it.
+  const knownDonor = !!status && (status.registered || status.registration_pending);
+  // Only a new donor gives an address — it goes with the Donor ID the API creates.
+  const addressNeeded = !!status && !knownDonor;
+  /** A known donor's name as registered: shown read-only, never sent back. */
+  const registeredName = knownDonor ? (status?.name ?? null) : null;
+  // The names appear once the number has been checked — read-only for a known donor, to fill in for
+  // a new one (or when the check failed). A known donor with no name on record isn't asked for one.
+  const namesShown = check?.state === "error" || (check?.state === "ready" && (!!registeredName || !knownDonor));
+  const namesEditable = namesShown && !registeredName;
 
   const busy = phase !== "idle";
-  const donorName = titleCase([form.firstName, form.middleName, form.lastName].join(" "));
+  const donorName = titleCase(
+    (registeredName
+      ? [registeredName.first_name, registeredName.middle_name, registeredName.last_name]
+      : [form.firstName, form.middleName, form.lastName]
+    ).join(" "),
+  );
 
   const clearError = (field: Field) => errors[field] && setErrors((prev) => ({ ...prev, [field]: undefined }));
   const setField = (field: keyof DonorForm, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
     clearError(field);
   };
-  const focusField = (field: Field) =>
-    // After the render that shows the field (the PAN field may have just appeared).
-    requestAnimationFrame(() => document.getElementById(FIELD_ID[field])?.focus());
+  // Focus moves after the render that shows the field — it may only just be appearing (the PAN
+  // field, or a new donor's names and address once the number's been checked). A frame callback
+  // isn't enough: updates made after an await can render later than the next frame.
+  const [focusRequest, setFocusRequest] = useState<{ field: Field; seq: number } | null>(null);
+  useEffect(() => {
+    if (focusRequest) document.getElementById(FIELD_ID[focusRequest.field])?.focus();
+  }, [focusRequest]);
+  const focusField = (field: Field) => setFocusRequest((prev) => ({ field, seq: (prev?.seq ?? 0) + 1 }));
 
   async function pay(e: FormEvent) {
     e.preventDefault();
@@ -110,11 +196,10 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
 
     const found: Errors = {
       amount: amountError(amount) || undefined,
-      firstName: nameError(form.firstName, "first name") || undefined,
-      middleName: nameError(form.middleName, "middle name") || undefined,
-      lastName: nameError(form.lastName, "surname") || undefined,
       mobile: mobileError(form.mobile) || undefined,
+      ...(namesEditable ? nameErrors(form) : {}),
       pan: (panNeeded && panError(pan)) || undefined,
+      ...(addressNeeded ? addressErrors(form) : {}),
       declaration: declared ? undefined : "Please tick the declaration to continue.",
     };
     setErrors(found);
@@ -136,17 +221,25 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
     try {
       // 1. Make sure this mobile number has a Donor ID (the API issues it).
       let known = status;
-      if (!known) known = await getDonorStatus(mobile).catch(() => undefined);
-      if (!known?.registered) {
+      if (!known) known = await getDonorStatus(mobile, { amount: amountNumber });
+      if (!known.registered && !known.registration_pending && !addressNeeded) {
+        // New donor, but the number hadn't been checked yet, so their details weren't on screen.
+        setStatus(known);
+        setErrors({ ...(namesEditable ? {} : nameErrors(form)), ...addressErrors(form) });
+        focusField(namesEditable ? "address" : "firstName");
+        return;
+      }
+      if (!known.registered) {
         setPhase("registering");
         action = "create your Donor ID";
-        const reg = await registerDonorByMobile({
-          first_name: form.firstName.trim(),
-          middle_name: form.middleName.trim(),
-          last_name: form.lastName.trim(),
-          mobile,
-          pan_no: panToSend,
-        });
+        // Already registered a moment ago: just wait for the Donor ID (the names on screen are
+        // the registered ones, read-only — nothing to send).
+        let reg: { status: "registered" | "pending" } = { status: "pending" };
+        if (!known.registration_pending) {
+          const result = await registerNewDonor();
+          if (!result) return; // the address was refused — explained on screen
+          reg = result;
+        }
         if (reg.status === "pending") {
           const ready = await waitForRegistration(mobile, { amount: amountNumber });
           if (!ready) {
@@ -211,6 +304,33 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
       if (thisAttempt === attempt.current) {
         setRequestError(friendlyError(err, action));
         setPhase("idle");
+      }
+    }
+
+    /** register_donor_by_mobile with what the new donor typed; null if the API refused the address. */
+    async function registerNewDonor(): Promise<{ status: "registered" | "pending" } | null> {
+      try {
+        return await registerDonorByMobile({
+          first_name: form.firstName.trim(),
+          middle_name: form.middleName.trim(),
+          last_name: form.lastName.trim(),
+          mobile,
+          pan_no: panToSend,
+          address: form.address.trim().replace(/\s+/g, " "),
+          city: form.city.trim(),
+          state: form.state,
+          pincode: form.pincode,
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "INVALID_ADDRESS") {
+          // The API's own words (e.g. "Choose a state from the list") — written for donors.
+          logError("register", err);
+          setRequestError(`Please check your address: ${err.detail.replace(/\.$/, "")}.`);
+          setPhase("idle");
+          focusField("address");
+          return null;
+        }
+        throw err;
       }
     }
 
@@ -350,39 +470,8 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
               <GroupLabel as="h2" required={false}>
                 Your details
               </GroupLabel>
+              {/* The mobile number comes first: it finds a returning donor's details. */}
               <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
-                <TextField
-                  id="don-first"
-                  label="First name"
-                  required
-                  autoComplete="given-name"
-                  value={form.firstName}
-                  onChange={(e) => setField("firstName", e.target.value)}
-                  onBlur={nameBlur("firstName", "first name")}
-                  error={errors.firstName}
-                />
-                <TextField
-                  id="don-middle"
-                  label="Middle name"
-                  required
-                  autoComplete="additional-name"
-                  value={form.middleName}
-                  onChange={(e) => setField("middleName", e.target.value)}
-                  onBlur={nameBlur("middleName", "middle name")}
-                  error={errors.middleName}
-                />
-                <TextField
-                  id="don-last"
-                  label="Surname"
-                  required
-                  autoComplete="family-name"
-                  wrapperClassName="col-span-2 sm:col-span-1"
-                  value={form.lastName}
-                  onChange={(e) => setField("lastName", e.target.value)}
-                  onBlur={nameBlur("lastName", "surname")}
-                  error={errors.lastName}
-                />
-
                 <div className="col-span-2 sm:col-span-1">
                   <label htmlFor="don-mobile" className="mb-1.5 block text-[0.95rem] font-medium text-ink">
                     Mobile number
@@ -408,10 +497,7 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
                       onChange={(e) => setField("mobile", cleanDigits(e.target.value, 10))}
                       onBlur={() => form.mobile && setErrors((p) => ({ ...p, mobile: mobileError(form.mobile) || undefined }))}
                       className={cn(inputClasses(!!errors.mobile), "pl-13 tabular")}
-                      {...describedBy("don-mobile", {
-                        error: errors.mobile,
-                        hint: check ? "status" : undefined,
-                      })}
+                      {...describedBy("don-mobile", { error: errors.mobile, hint: "status" })}
                     />
                   </div>
                   {errors.mobile ? (
@@ -420,13 +506,65 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
                     </p>
                   ) : null}
                 </div>
+              </div>
 
-                {panNeeded ? (
+              {errors.mobile ? null : <MobileStatus check={check} />}
+
+              {namesShown ? (
+                <div className="step-enter mt-4">
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
+                    {NAME_FIELDS.map((f) =>
+                      registeredName ? (
+                        <TextField
+                          key={f.key}
+                          id={f.id}
+                          label={f.label}
+                          required
+                          readOnly
+                          aria-readonly
+                          autoComplete="off"
+                          wrapperClassName={f.key === "lastName" ? "col-span-2 sm:col-span-1" : undefined}
+                          value={titleCase(registeredName[f.part])}
+                        />
+                      ) : (
+                        <TextField
+                          key={f.key}
+                          id={f.id}
+                          label={f.label}
+                          required
+                          autoComplete={f.autoComplete}
+                          wrapperClassName={f.key === "lastName" ? "col-span-2 sm:col-span-1" : undefined}
+                          value={form[f.key]}
+                          onChange={(e) => setField(f.key, e.target.value)}
+                          onBlur={nameBlur(f.key, f.what)}
+                          error={errors[f.key]}
+                        />
+                      ),
+                    )}
+                  </div>
+                  {registeredName ? (
+                    <p className="mt-2 text-sm text-ink-muted">
+                      These are the details registered to this number. Not you? Use your own mobile number, or call us
+                      on{" "}
+                      <a
+                        href={`tel:${trust.phone.replace(/\s/g, "")}`}
+                        className="font-medium whitespace-nowrap text-ink underline underline-offset-2"
+                      >
+                        {trust.phone}
+                      </a>
+                      .
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {panNeeded ? (
+                <div className="step-enter mt-4 grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
                   <TextField
                     id="don-pan"
                     label="PAN"
                     required
-                    wrapperClassName="step-enter col-span-2 sm:col-span-1"
+                    wrapperClassName="col-span-2 sm:col-span-1"
                     value={pan}
                     onChange={(e) => {
                       setPan(cleanPan(e.target.value));
@@ -442,10 +580,8 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
                     className="font-medium tracking-[0.12em] uppercase tabular placeholder:tracking-[0.12em]"
                     error={errors.pan}
                   />
-                ) : null}
-              </div>
-
-              {errors.mobile ? null : <MobileStatus check={check} />}
+                </div>
+              ) : null}
 
               {panNeeded ? (
                 <p
@@ -459,6 +595,87 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
                     required under government guidelines.
                   </span>
                 </p>
+              ) : null}
+
+              {addressNeeded ? (
+                <div role="group" aria-labelledby="address-label" className="step-enter mt-6">
+                  <GroupLabel id="address-label" as="h3" required={false}>
+                    Your address
+                  </GroupLabel>
+                  <p className="mt-1 text-sm text-ink-muted">We need it once, to create your Donor ID.</p>
+                  <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
+                    <TextAreaField
+                      id="don-address"
+                      label="Address"
+                      required
+                      rows={2}
+                      autoComplete="street-address"
+                      maxLength={ADDRESS_LINE_MAX}
+                      hint="Flat / house no., building or chawl, street, landmark and locality."
+                      wrapperClassName="col-span-2 sm:col-span-3"
+                      value={form.address}
+                      onChange={(e) => {
+                        setField("address", e.target.value);
+                        clearError("addressTotal");
+                      }}
+                      error={errors.address}
+                    />
+                    <TextField
+                      id="don-city"
+                      label="City / town"
+                      required
+                      autoComplete="address-level2"
+                      maxLength={CITY_MAX}
+                      value={form.city}
+                      onChange={(e) => {
+                        setField("city", e.target.value);
+                        clearError("addressTotal");
+                      }}
+                      error={errors.city}
+                    />
+                    <TextField
+                      id="don-pincode"
+                      label="Pincode"
+                      required
+                      inputMode="numeric"
+                      autoComplete="postal-code"
+                      maxLength={6}
+                      className="tabular"
+                      value={form.pincode}
+                      onChange={(e) => {
+                        setField("pincode", cleanDigits(e.target.value, 6));
+                        clearError("addressTotal");
+                      }}
+                      onBlur={() => form.pincode && setErrors((p) => ({ ...p, pincode: pincodeError(form.pincode) || undefined }))}
+                      error={errors.pincode}
+                    />
+                    <SelectField
+                      id="don-state"
+                      label="State"
+                      required
+                      autoComplete="address-level1"
+                      wrapperClassName="col-span-2 sm:col-span-1"
+                      value={form.state}
+                      onChange={(e) => {
+                        setField("state", e.target.value);
+                        clearError("addressTotal");
+                      }}
+                      error={errors.state}
+                    >
+                      <option value="">Select state</option>
+                      {INDIAN_STATES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </div>
+                  {errors.addressTotal ? (
+                    <p id="don-address-total-error" className="mt-2 text-sm font-medium text-crimson">
+                      {errors.addressTotal}
+                    </p>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           </fieldset>
@@ -553,7 +770,7 @@ function GroupLabel({
   children,
 }: {
   id?: string;
-  as?: "p" | "h2";
+  as?: "p" | "h2" | "h3";
   required?: boolean;
   children: ReactNode;
 }) {
@@ -570,24 +787,30 @@ function GroupLabel({
 }
 
 function MobileStatus({ check }: { check: ReturnType<typeof useDonorStatus>["check"] }) {
-  if (!check) return null;
   let icon: ReactNode;
   let text: string;
-  if (check.state === "error") {
+  if (!check) {
+    icon = <Smartphone className="size-4 text-ink-muted" aria-hidden />;
+    text = "Start with your mobile number — if you've given before, we'll fill in your name.";
+  } else if (check.state === "error") {
     icon = <CircleAlert className="size-4 text-crimson-deep" aria-hidden />;
-    text = `We couldn't check this number just now. You can still pay — we'll ask for your PAN if it's needed. ${devNote(check.error)}`.trim();
+    text = `We couldn't check this number just now. Fill in your details below — we'll check again when you pay. ${devNote(check.error)}`.trim();
   } else if (check.state === "checking") {
     icon = <LoaderCircle className="size-4 text-ink-muted motion-safe:animate-spin" aria-hidden />;
     text = "Checking this number…";
   } else if (check.status.registered) {
     icon = <CircleCheck className="size-4 text-success" aria-hidden />;
-    text = "Welcome back — this number already has a Donor ID. We'll add this gift to it.";
+    text = "Welcome back — we've found your Donor ID. We'll add this gift to it.";
+    // An API without `name` runs older backend code: the names can't be shown. Say so in dev.
+    if (import.meta.env.DEV && !("name" in check.status)) {
+      text += ` [dev: ${API_BASE_URL} answers get_donor_status_by_mobile without "name" — it runs older sarvam_donation_management code. Deploy the current donor_by_mobile_helpers.js, get_donor_status_by_mobile.js and register_donor_by_mobile.js.]`;
+    }
   } else if (check.status.registration_pending) {
     icon = <LoaderCircle className="size-4 text-ink-muted motion-safe:animate-spin" aria-hidden />;
     text = "This number was registered a moment ago — its Donor ID is on its way.";
   } else {
     icon = <UserPlus className="size-4 text-ink-muted" aria-hidden />;
-    text = "New here? We'll create your Donor ID when you pay.";
+    text = "New here? Fill in your details below — we'll create your Donor ID when you pay.";
   }
   return (
     <p id="don-mobile-hint" className="mt-2 flex items-start gap-2 text-sm text-ink-muted" aria-live="polite">

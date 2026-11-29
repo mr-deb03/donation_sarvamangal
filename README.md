@@ -42,11 +42,18 @@ All three are baked into the build (they're public). Set them in the host's buil
 
 One page, one form (`src/features/donate/DonateForm.tsx`):
 
-1. **Cause** — Health, Education, Society, Spirituality, or "Wherever it's needed most". **Amount** — chips (₹500 / ₹1,500 / ₹5,000, the main site's tiers) or any whole-rupee amount.
+1. **Cause** — Health, Education, Society, Spirituality, or "General donation". **Amount** — chips (₹500 / ₹1,500 / ₹5,000, the main site's tiers) or any whole-rupee amount.
    Both are pre-filled from the main site's link (`?amount=1500&cause=health`) and stay editable.
-2. **First name, middle name, surname, mobile number** — all required. The mobile number identifies the donor: as
-   soon as it's typed, the app asks the API whether it already has a Donor ID — and, for the amount chosen, whether
-   this gift needs a PAN. It asks again whenever the amount or the number changes.
+2. **Mobile number first** — it identifies the donor. As soon as it's typed, the app asks the API whether it already
+   has a Donor ID — and, for the amount chosen, whether this gift needs a PAN (again whenever the amount or the number
+   changes). Then the names appear:
+   - **Known number:** first name, middle name and surname filled in from the donor's record, read-only, with "Not
+     you? Use your own mobile number, or call us". Nothing more to fill in.
+   - **New number:** first name, middle name and surname, all required, and the **address** in four parts, all
+     required: **Address** (one box for flat / house no., building or chawl, street, landmark and locality),
+     **City / town**, **Pincode** and **State**. It goes with the Donor ID; the API stores the four joined:
+     "<address>, <city>, <state>, <pincode>".
+   If the check fails, the names are shown to fill in, and the app checks again when the donor presses Pay.
 3. **PAN — shown only when it's needed**, and then required, with the message "with this gift, your donations in this
    financial year come to ₹1,000 or more…". The API decides, by mobile number (`pan_required`): the donor has no
    PAN on file and their successful online donations in the current financial year (1 April – 31 March), **including
@@ -61,8 +68,11 @@ One page, one form (`src/features/donate/DonateForm.tsx`):
    (the trust accepts no NRI or foreign donations).
 5. **Pay** → new donors are registered and wait a few seconds for their Donor ID → the donation is created → the
    Easebuzz window opens.
-6. **Acknowledgement** (`/receipt/:id`) — the app checks the API until Easebuzz's webhook has recorded the payment
-   ("Confirming" → "Confirmed"), shows the acknowledgement, and offers **Download PDF** (`src/lib/acknowledgement-pdf.ts`,
+6. **Acknowledgement** (`/receipt/:id`) — **only for a payment the API has recorded as successful**
+   (`donation_online.payment_status = "success"`, set by Easebuzz's webhook) — never on the Easebuzz window's word
+   alone (owner's call, 29 Nov 2026). Until then the page says "Confirming your payment" and checks the API every 3 s
+   for 90 s, then every 15 s for up to 15 minutes, with "Please don't pay again" and a Check again button; the
+   acknowledgement appears by itself once the record says success, with **Download PDF** (`src/lib/acknowledgement-pdf.ts`,
    drawn with jsPDF, loaded only on click). Failed or cancelled payments get "Try again", which refills the form.
    A payment Easebuzz reports as **pending** (a UPI request still waiting for the bank) is not a failure: the page
    keeps checking and asks the donor not to pay again, and the API keeps the donation pending until Easebuzz reports
@@ -80,8 +90,8 @@ answer it with a 303 to `/receipt/:id`; on Apache, `.htaccess` serves the app fo
 
 | Call | Endpoint | Notes |
 | --- | --- | --- |
-| Is this mobile registered? Does this gift need a PAN? | `GET /donor/api/v1/get_donor_status_by_mobile/?mobile=&amount=` | **New.** Returns `registered`, `registration_pending`, `pan_required` (for `amount`; `null` without one), `financial_year`, `pan_required_from` — nothing personal (no name, PAN, Donor ID or yearly total). `pan_required` is the same yes/no that creating the donation gives. |
-| Register a donor | `POST /donor/api/v1/register_donor_by_mobile/` | **New.** `{first_name, middle_name, last_name, mobile, pan_no?}` (all three names required) → `{status: "registered" \| "pending"}`. Writes `donors_registration`; never registers a mobile (or PAN) twice. A PAN here only finds an existing donor — it isn't stored. |
+| Is this mobile registered? Does this gift need a PAN? | `GET /donor/api/v1/get_donor_status_by_mobile/?mobile=&amount=` | **New.** Returns `registered`, `registration_pending`, `name` (`{first_name, middle_name, last_name}` registered to the number, `null` for a new one — split from `full_name` for older records), `pan_required` (for `amount`; `null` without one), `financial_year`, `pan_required_from`. The name is the only personal detail (no PAN, Donor ID, address or yearly total) — anyone who types a number sees the name on it (owner's call, 27 Nov 2026). `pan_required` is the same yes/no that creating the donation gives. |
+| Register a donor | `POST /donor/api/v1/register_donor_by_mobile/` | **New.** `{first_name, middle_name, last_name, mobile, pan_no?, address, city, state, pincode}` (all three names required; for a new donor all four address parts too — address up to 200 characters, city up to 60, 6-digit pincode, a state from the API's `INDIAN_STATES_LIST`, 255 characters in all, else `INVALID_ADDRESS`) → `{status: "registered" \| "pending"}`. Writes `donors_registration`; never registers a mobile (or PAN) twice. A PAN here only finds an existing donor — it isn't stored. |
 | Create the donation | `POST /donation_online/api/v1/create_donation_by_mobile/` | **New.** `{mobile, amount, purpose_of_donation, pan_no?}` → the `donation_online` row. Enforces the PAN rule (`errorCode: PAN_REQUIRED`); a PAN given is kept on the donation (`pan_no`), refused if it's another donor's. |
 | Start Easebuzz | `POST /payment_integration/api/v1/easebuzz_checkout` | Existing, **changed**: charges the donation's saved amount — refuses a different one (`AMOUNT_MISMATCH`), an unknown donation (`DONATION_NOT_FOUND`) or one already paid (`ALREADY_PAID`). When Easebuzz is down, slow (15 s) or refuses, answers `EASEBUZZ_UNREACHABLE` / `EASEBUZZ_TIMEOUT` / `EASEBUZZ_ERROR` (HTTP 502) — before, an unreachable Easebuzz crashed the whole API process. |
 | Payment status | `GET /donation_online/api/v1/get_donation_online/:id/` | Existing. Updated by Easebuzz's webhook + the API's scheduler. |
@@ -98,8 +108,12 @@ Two deliberate exceptions to "don't touch the existing API" (Nov 2026):
 
 How the data lands:
 
-- A new donor goes into `donors_registration` (no address, no PAN). The API's scheduler
-  (`maintenance_job_scheduler.js`, every 3 s) creates the `donors` row and the Donor ID, as it already does.
+- A new donor goes into `donors_registration` with no PAN. That table has no address column, only the old form's
+  parts (`flat_no`, `name_of_building`, `street_name`, `landmark`, `locality`, `city`, `state`, `pincode`): the
+  address line goes in `flat_no`, the next four stay empty, and city, state and pincode go in their own columns. The
+  API's scheduler (`maintenance_job_scheduler.js`, every 3 s) creates the `donors` row and the Donor ID, as it already
+  does, joining the non-empty parts with ", " into `donors.address` — "<address>, <city>, <state>, <pincode>". That column is `varchar(255)` and a longer address would
+  make the insert fail on every run (no Donor ID, ever), so the API refuses an address over 255 characters in all.
 - Easebuzz's webhook (`easebuzz_webhook.js`) writes `easebuzz_payments` and marks the donation `success` / `failed`;
   the scheduler (every 5 s) copies any result the webhook missed. On success both hand the donation's PAN to the
   donor if they have none (`applyDonationPan`). **Without the webhook nothing is ever confirmed** — the scheduler

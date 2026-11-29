@@ -16,7 +16,26 @@ export interface DonorForm {
   middleName: string;
   lastName: string;
   mobile: string;
+  /**
+   * The address — asked only of a new donor (it goes with their Donor ID): flat / house no.,
+   * building or chawl, street, landmark and locality in one line, then city, state and pincode.
+   */
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
 }
+
+export const EMPTY_DONOR_FORM: DonorForm = {
+  firstName: "",
+  middleName: "",
+  lastName: "",
+  mobile: "",
+  address: "",
+  city: "",
+  state: "",
+  pincode: "",
+};
 
 export interface PendingPayment {
   donationId: number;

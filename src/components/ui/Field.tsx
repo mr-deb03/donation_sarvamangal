@@ -72,6 +72,29 @@ export function TextField({ id, label, hint, error, required, wrapperClassName, 
   );
 }
 
+type TextAreaFieldProps = Omit<ComponentProps<"textarea">, "id"> & {
+  id: string;
+  label: ReactNode;
+  hint?: ReactNode;
+  error?: string;
+  wrapperClassName?: string;
+};
+
+export function TextAreaField({ id, label, hint, error, required, wrapperClassName, className, ...textarea }: TextAreaFieldProps) {
+  return (
+    <FieldShell id={id} label={label} required={required} hint={hint} error={error} className={wrapperClassName}>
+      <textarea
+        id={id}
+        name={id}
+        required={required}
+        className={cn(inputClasses(!!error), "resize-y py-3 leading-relaxed", className)}
+        {...describedBy(id, { hint, error })}
+        {...textarea}
+      />
+    </FieldShell>
+  );
+}
+
 type SelectFieldProps = Omit<ComponentProps<"select">, "id"> & {
   id: string;
   label: ReactNode;

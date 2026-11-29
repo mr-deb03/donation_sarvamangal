@@ -14,7 +14,7 @@ export const CAUSES = [
   {
     slug: "general",
     value: "General Donation",
-    label: "Wherever it's needed most",
+    label: "General donation",
     tagline: "We'll put it towards the next camp on the register.",
   },
 ] as const;
@@ -39,6 +39,52 @@ export function causeLabel(value: string | null | undefined): string {
 
 /** Suggested amounts — the main site's donation tiers (Sarvamangal seedDonationTiers). */
 export const SUGGESTED_AMOUNTS = [500, 1500, 5000];
+
+/**
+ * States, exactly as the API accepts them — keep in step with
+ * sarvam_donation_management/constants/app_global_constants.yaml → INDIAN_STATES_LIST
+ * (the old form's list, served by metadata/get_state_options). register_donor_by_mobile
+ * refuses a state that isn't on it.
+ */
+export const INDIAN_STATES = [
+  "Andhra Pradesh",
+  "Arunachal Pradesh",
+  "Assam",
+  "Bihar",
+  "Chhattisgarh",
+  "Goa",
+  "Gujarat",
+  "Haryana",
+  "Himachal Pradesh",
+  "Jharkhand",
+  "Karnataka",
+  "Kerala",
+  "Maharashtra",
+  "Madhya Pradesh",
+  "Manipur",
+  "Meghalaya",
+  "Mizoram",
+  "Nagaland",
+  "Odisha",
+  "Punjab",
+  "Rajasthan",
+  "Sikkim",
+  "Tamil Nadu",
+  "Tripura",
+  "Telangana",
+  "Uttar Pradesh",
+  "Uttarakhand",
+  "West Bengal",
+  "Andaman & Nicobar (UT)",
+  "Chandigarh (UT)",
+  "Dadra & Nagar Haveli and Daman & Diu (UT)",
+  "Delhi [National Capital Territory (NCT)]",
+  "Jammu & Kashmir (UT)",
+  "Ladakh (UT)",
+  "Lakshadweep (UT)",
+  "Puducherry (UT)",
+  "Other",
+] as const;
 
 /** Fallback for the API's pan_required_from (PAN at ₹1,000 or more), used until the number is checked. */
 export const PAN_REQUIRED_FROM = 1000;

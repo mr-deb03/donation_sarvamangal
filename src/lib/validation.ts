@@ -31,6 +31,22 @@ export function mobileError(value: string): string {
   return "";
 }
 
+/** The API's limits (donor_by_mobile_helpers.js): the address line, the city, and all four joined with ", " (donors.address). */
+export const ADDRESS_LINE_MAX = 200;
+export const CITY_MAX = 60;
+export const ADDRESS_MAX = 255;
+export const PINCODE_RE = /^[1-9]\d{5}$/;
+
+export function addressPartError(value: string, what: string): string {
+  return value.trim() ? "" : `Enter your ${what}.`;
+}
+
+export function pincodeError(value: string): string {
+  if (!value) return "Enter your pincode.";
+  if (!PINCODE_RE.test(value)) return "Enter a 6-digit pincode.";
+  return "";
+}
+
 export function amountError(raw: string): string {
   if (!raw) return "Enter the amount you'd like to give.";
   const n = Number(raw);

@@ -20,6 +20,11 @@ export interface DonorStatus {
   /** Registered a moment ago; the API's scheduler is still issuing the Donor ID. */
   registration_pending: boolean;
   /**
+   * The name registered to this number (or to its pending registration), to prefill read-only;
+   * null for a new number. Parts can be "" (older records may lack a middle name).
+   */
+  name: { first_name: string; middle_name: string; last_name: string } | null;
+  /**
    * Only when asked with an amount (null otherwise): true when the donor has no PAN on file and
    * this financial year's successful donations plus this amount reach `pan_required_from`.
    * A new donor has given nothing yet, so for them it's amount >= `pan_required_from`.
@@ -175,6 +180,14 @@ export function registerDonorByMobile(input: {
   last_name: string;
   mobile: string;
   pan_no: string | null;
+  /**
+   * The address, all four required for a new donor (errorCode INVALID_ADDRESS), ignored for a
+   * known one. The API's scheduler stores "<address>, <city>, <state>, <pincode>" in donors.address.
+   */
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
 }) {
   return request<{ status: "registered" | "pending" }>("/donor/api/v1/register_donor_by_mobile/", {
     method: "POST",

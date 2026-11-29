@@ -17,12 +17,22 @@ import { causeLabel } from "@/lib/reference";
 
 /**
  * How long to keep asking the API. Easebuzz's webhook writes `easebuzz_payments`, and the
- * API's scheduler copies the result into `donation_online` every 5 seconds.
+ * API's scheduler copies the result into `donation_online` every 5 seconds. Every 3 s at first,
+ * then every 15 s for up to 15 minutes while the page is open — a late webhook still turns into
+ * an acknowledgement without the donor doing anything.
  */
-const POLL_FOR_MS = 90_000;
-const POLL_EVERY_MS = 3_000;
+const FAST_FOR_MS = 90_000;
+const FAST_EVERY_MS = 3_000;
+const SLOW_EVERY_MS = 15_000;
+const POLL_FOR_MS = 15 * 60_000;
 
-type Outcome = "confirmed" | "confirming" | "received" | "failed" | "checking" | "unknown";
+type Polling = "fast" | "slow" | "stopped";
+
+/**
+ * confirmed — the API recorded the payment as successful: the only time an acknowledgement is shown.
+ * confirming / awaiting — Easebuzz's window said success but the record hasn't caught up (yet / for a while).
+ */
+type Outcome = "confirmed" | "confirming" | "awaiting" | "failed" | "checking" | "unknown";
 
 export function ReceiptPage() {
   const { donationId } = useParams();
@@ -36,7 +46,7 @@ export function ReceiptPage() {
 function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
   const navigate = useNavigate();
   const [record, setRecord] = useState<DonationOnline | null>(null);
-  const [polling, setPolling] = useState(true);
+  const [polling, setPolling] = useState<Polling>("fast");
   const [round, setRound] = useState(0);
   const [pdfState, setPdfState] = useState<"idle" | "busy" | "failed">("idle");
 
@@ -49,7 +59,7 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
   useEffect(() => {
     const ctrl = new AbortController();
     (async () => {
-      const deadline = Date.now() + POLL_FOR_MS;
+      const started = Date.now();
       while (!ctrl.signal.aborted) {
         try {
           const r = await getDonation(id, ctrl.signal);
@@ -60,14 +70,17 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
           if (ctrl.signal.aborted) return;
           logError("donation status", err);
         }
-        if (Date.now() > deadline) break;
+        const elapsed = Date.now() - started;
+        if (elapsed > POLL_FOR_MS) break;
+        const slow = elapsed > FAST_FOR_MS;
+        if (slow) setPolling("slow");
         try {
-          await sleep(POLL_EVERY_MS, ctrl.signal);
+          await sleep(slow ? SLOW_EVERY_MS : FAST_EVERY_MS, ctrl.signal);
         } catch {
           return;
         }
       }
-      if (!ctrl.signal.aborted) setPolling(false);
+      if (!ctrl.signal.aborted) setPolling("stopped");
     })();
     return () => ctrl.abort();
   }, [id, gatewayFailed, round]);
@@ -79,16 +92,20 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
       : serverStatus === "failed" || gatewayFailed
         ? "failed"
         : gatewayPaid
-          ? polling
+          ? polling === "fast"
             ? "confirming"
-            : "received"
-          : polling
+            : "awaiting"
+          : polling === "fast"
             ? "checking"
             : "unknown";
+  const checkAgain = () => {
+    setPolling("fast");
+    setRound((r) => r + 1);
+  };
 
   const donorName = titleCase(record?.donor_name) || pending.donorName;
+  // Shown (and downloadable) only once outcome is "confirmed".
   const ack: Acknowledgement = {
-    status: outcome === "confirmed" ? "confirmed" : "received",
     donorName,
     donorId: record?.donor_id || pending.donorId,
     date: formatLongDate(record?.request_date || todayInIndia()),
@@ -171,13 +188,7 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
             Check again in a minute. If it still isn't here, {contactLine}.
           </Alert>
           <Actions>
-            <Button
-              size="lg"
-              onClick={() => {
-                setPolling(true);
-                setRound((r) => r + 1);
-              }}
-            >
+            <Button size="lg" onClick={checkAgain}>
               <RotateCcw aria-hidden />
               Check again
             </Button>
@@ -186,32 +197,44 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
             </Button>
           </Actions>
         </>
-      ) : (
+      ) : outcome === "confirming" || outcome === "awaiting" ? (
+        // Easebuzz's window said success, but the trust's record hasn't: no acknowledgement until it does.
         <>
           <Heading
-            eyebrow={outcome === "confirmed" ? "Payment confirmed" : "Payment received"}
-            eyebrowClass="text-success"
+            eyebrow="Confirming your payment"
+            eyebrowClass="text-crimson-deep"
             title={`Thank you, ${name}!`}
-            spinner={outcome === "confirming"}
+            spinner={polling !== "stopped"}
           >
-            {outcome === "confirming" ? (
-              "Easebuzz has accepted your payment. We're recording it now — this usually takes a few seconds."
-            ) : (
-              <>
-                Your donation of <Rupees amount={ack.amount} className="font-semibold text-ink" /> to {trust.name} has
-                been received. Here's your acknowledgement.
-              </>
-            )}
+            {outcome === "confirming"
+              ? "Easebuzz has accepted your payment. We're recording it now — your acknowledgement will appear here as soon as it's confirmed, usually within a few seconds."
+              : "Easebuzz told us your payment went through, but our records haven't confirmed it yet. Your acknowledgement will appear here once they do."}
+          </Heading>
+          {outcome === "awaiting" ? (
+            <>
+              <Alert tone="warning" className="mt-6" title="Please don't pay again.">
+                {polling === "slow"
+                  ? "This can take a few minutes — keep this page open and we'll keep checking. "
+                  : "We've stopped checking for now — press Check again in a minute. "}
+                If it still isn't confirmed, {contactLine}.
+              </Alert>
+              <Actions>
+                <Button size="lg" onClick={checkAgain} variant={polling === "stopped" ? "primary" : "secondary"}>
+                  <RotateCcw aria-hidden />
+                  Check again
+                </Button>
+              </Actions>
+            </>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <Heading eyebrow="Payment confirmed" eyebrowClass="text-success" title={`Thank you, ${name}!`}>
+            Your donation of <Rupees amount={ack.amount} className="font-semibold text-ink" /> to {trust.name} has been
+            received. Here's your acknowledgement.
           </Heading>
 
-          {outcome === "received" ? (
-            <Alert tone="warning" className="mt-6" title="Our records are still catching up.">
-              Easebuzz told us your payment went through, but it hasn't reached our records yet. Keep this
-              acknowledgement. If you don't hear from the trust, {contactLine}.
-            </Alert>
-          ) : null}
-
-          <AcknowledgementCard ack={ack} outcome={outcome} />
+          <AcknowledgementCard ack={ack} />
 
           <div data-no-print>
             {pdfState === "failed" ? (
@@ -249,7 +272,8 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
   );
 }
 
-function AcknowledgementCard({ ack, outcome }: { ack: Acknowledgement; outcome: Outcome }) {
+/** Rendered only for a confirmed payment. */
+function AcknowledgementCard({ ack }: { ack: Acknowledgement }) {
   const rows: [string, string | undefined][] = [
     ["Donor name", ack.donorName],
     ["Donor ID", ack.donorId],
@@ -276,14 +300,8 @@ function AcknowledgementCard({ ack, outcome }: { ack: Acknowledgement; outcome: 
             For <span className="font-semibold text-white">{ack.cause || "General donation"}</span>
           </p>
         </div>
-        <span
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold",
-            outcome === "confirmed" ? "bg-success text-white" : "bg-white/10 text-white",
-          )}
-        >
-          {outcome === "confirming" ? <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden /> : null}
-          {outcome === "confirmed" ? "Confirmed" : outcome === "confirming" ? "Confirming" : "Received by Easebuzz"}
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-success px-3 py-1 text-sm font-semibold text-white">
+          Confirmed
         </span>
       </div>
 

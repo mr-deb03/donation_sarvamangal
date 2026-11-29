@@ -16,7 +16,13 @@
   A PAN reaches `donors` only after a successful payment (`applyDonationPan`), never from registration or creation.
   The PAN field is shown only when the API says this gift needs one (`pan_required`, by mobile number) — no optional
   PAN field. First, middle and surname are all required, in the form and in `register_donor_by_mobile` (owner's call,
-  23 Nov 2026).
+  23 Nov 2026). A new donor also gives their address — Address (one box), City / town, Pincode, State, all required
+  (27 Nov 2026; it was the old form's 8 fields before) — stored by the scheduler in `donors.address` as
+  "<address>, <city>, <state>, <pincode>" (the line rides in `donors_registration.flat_no`); a returning donor isn't asked. `src/lib/reference.ts → INDIAN_STATES` must match the API's `INDIAN_STATES_LIST`.
+  The mobile number comes first; a known number's name is shown read-only from `get_donor_status_by_mobile → name`
+  (owner's call, 27 Nov 2026) — the only personal detail that public endpoint returns; keep it that way.
+- The acknowledgement (card and PDF) appears only once the API records the payment as `success` — never on the
+  Easebuzz window's response alone (owner's call, 29 Nov 2026).
 - Copy: plain, sentence case, Indian English. Never invent numbers or claims about the trust.
   Donations are for Indian citizens living in India only — say so wherever someone is about to pay.
 - Tokens only (`bg-ink`, `text-crimson`…), no raw hex in components. Touch targets ≥ 44px. Respect reduced motion.

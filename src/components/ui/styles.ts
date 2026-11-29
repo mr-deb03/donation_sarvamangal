@@ -41,6 +41,8 @@ export function inputClasses(invalid?: boolean) {
     "transition-[border-color,box-shadow] duration-150 outline-none",
     "focus:border-ink focus:ring-4 focus:ring-ink/10",
     "disabled:cursor-not-allowed disabled:bg-paper-2 disabled:text-ink-muted",
+    // Read-only (e.g. a returning donor's name): looks fixed, still focusable and read out.
+    "aria-readonly:cursor-default aria-readonly:border-ink/10 aria-readonly:bg-paper-2 aria-readonly:text-ink-soft aria-readonly:focus:ring-0",
     invalid ? "border-crimson ring-crimson/10" : "border-ink/20 hover:border-ink/40",
   );
 }
