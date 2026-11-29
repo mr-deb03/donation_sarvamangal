@@ -34,7 +34,7 @@ restarts. None of it is in a production build.
 | --- | --- |
 | `VITE_API_BASE_URL` | The sarvam_donation_management API. Test: `https://api-test-donation.sarvamangaleducationtrust.org`. Local: `http://localhost:9997`. |
 | `VITE_EASEBUZZ_ENV` | `test` or `prod`. **Must match the API's `payment_config.yaml`** (`testpay.easebuzz.in` = test, `pay.easebuzz.in` = prod). |
-| `VITE_MAIN_SITE_URL` | The main website. "Back to website" and the policy links go here. The logo, for now, goes to `https://sarvamangaleducationtrust.vercel.app/` instead (`mainSite.logo` in `src/config.ts`, owner's call, 29 Nov 2026). |
+| `VITE_MAIN_SITE_URL` | The main website. The privacy, terms and contact links go here. The logo and every "Back to website" link go, for now, to `https://sarvamangaleducationtrust.vercel.app/` instead (`mainSite.home` in `src/config.ts`, owner's call, 29 Nov 2026). |
 
 All three are baked into the build (they're public). Set them in the host's build settings for production.
 

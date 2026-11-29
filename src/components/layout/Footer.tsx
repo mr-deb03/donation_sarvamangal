@@ -9,7 +9,7 @@ export function Footer() {
     <footer className="on-ink text-[0.95rem]">
       <div className="mx-auto grid max-w-6xl gap-10 px-4 py-12 sm:px-6 md:grid-cols-12 lg:px-8 lg:py-16">
         <div className="md:col-span-4">
-          <a href={mainSite.logo} className="inline-flex items-center gap-3 rounded-lg">
+          <a href={mainSite.home} className="inline-flex items-center gap-3 rounded-lg">
             <img src="/logo-mark.png" alt="" width={44} height={44} className="size-11" />
             <span className="flex flex-col leading-none">
               <span className="font-display text-xl font-semibold text-white">{trust.wordmarkTop}</span>
