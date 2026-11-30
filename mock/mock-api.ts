@@ -17,6 +17,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Plugin } from "vite";
 
+import { INDIA_PLACES } from "../src/lib/india-places";
 import { INDIAN_STATES } from "../src/lib/reference";
 
 const PAN_REQUIRED_FROM = 1000;const MOBILE_RE = /^[6-9]\d{9}$/;
@@ -157,6 +158,14 @@ export function mockApi(): Plugin {
       if (!city || city.length > 60) return send(res, 400, null, "INVALID_ADDRESS", "City / town is required (up to 60 characters)");
       if (!/^[1-9]\d{5}$/.test(pincode)) return send(res, 400, null, "INVALID_ADDRESS", "Enter a 6-digit pincode");
       if (!(INDIAN_STATES as readonly string[]).includes(state)) return send(res, 400, null, "INVALID_ADDRESS", "Choose a state from the list");
+      // A state with a list: one of its districts, and a pincode that starts like that state's.
+      const place = INDIA_PLACES[state];
+      if (place && !place.districts.includes(city)) {
+        return send(res, 400, null, "INVALID_ADDRESS", `Choose a city / district in ${state} from the list`);
+      }
+      if (place && !place.pincodePrefixes.includes(pincode.slice(0, 3))) {
+        return send(res, 400, null, "INVALID_ADDRESS", `Pincode ${pincode} isn't in ${state}`);
+      }
       const address = [line, city, state, pincode].join(", ");
       if (address.length > 255) {
         return send(res, 400, null, "INVALID_ADDRESS", "The address is too long — please keep it to 255 characters in all");
@@ -209,10 +218,17 @@ export function mockApi(): Plugin {
       return send(res, 200, null);
     }
 
-    const m = path.match(/^\/donation_online\/api\/v1\/get_donation_online\/(\d+)$/);
-    if (req.method === "GET" && m) {
+    // easebuzz_verify_payment: the real API asks Easebuzz first; here the demo payment is already
+    // recorded, so it answers with the same record as get_donation_online.
+    const m =
+      req.method === "POST" && path === "/payment_integration/api/v1/easebuzz_verify_payment"
+        ? [path, String(parseInt(str("donation_online_id"), 10) || 0)]
+        : req.method === "GET"
+          ? path.match(/^\/donation_online\/api\/v1\/get_donation_online\/(\d+)$/)
+          : null;
+    if (m) {
       const d = donations.get(Number(m[1]));
-      if (!d) return send(res, 404, null, "Record not found");
+      if (!d) return send(res, 404, null, "DONATION_NOT_FOUND", "Record not found");
       const donor = [...donors.values()].find((x) => x.donorId === d.donorId);
       return send(res, 200, {
         id: d.id,
@@ -242,7 +258,15 @@ export function mockApi(): Plugin {
     apply: "serve",
     configureServer(server) {
       server.middlewares.use("/mock-api", (req, res) => {
-        setTimeout(() => void handle(req, res), 350); // feel like a network
+        // Feel like a network. A request the browser gave up on (a closed tab, a cancelled check)
+        // rejects while its body is read — that mustn't take the dev server down.
+        setTimeout(
+          () =>
+            handle(req, res).catch((err) => {
+              if (!res.headersSent && !res.writableEnded) send(res, 500, null, "MOCK_ERROR", String(err));
+            }),
+          350,
+        );
       });
     },
   };

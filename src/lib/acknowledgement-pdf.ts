@@ -49,7 +49,19 @@ function logoDataUrl(src: string, px = 160): Promise<string> {
   });
 }
 
+export const acknowledgementFileName = (a: Acknowledgement) => `Sarvamangal-donation-acknowledgement-${a.reference}.pdf`;
+
 export async function downloadAcknowledgementPdf(a: Acknowledgement) {
+  (await drawAcknowledgement(a)).save(acknowledgementFileName(a));
+}
+
+/** The same PDF as a file, for the phone's share sheet ("Share on WhatsApp"). */
+export async function acknowledgementPdfFile(a: Acknowledgement): Promise<File> {
+  const doc = await drawAcknowledgement(a);
+  return new File([doc.output("blob")], acknowledgementFileName(a), { type: "application/pdf" });
+}
+
+async function drawAcknowledgement(a: Acknowledgement) {
   const [{ jsPDF }, logo] = await Promise.all([import("jspdf"), logoDataUrl("/logo-mark.png").catch(() => null)]);
 
   const doc = new jsPDF({ unit: "mm", format: "a4" });
@@ -161,5 +173,5 @@ export async function downloadAcknowledgementPdf(a: Acknowledgement) {
   doc.text("This is a computer-generated acknowledgement.", M, 285);
   doc.text(`Payments processed by Easebuzz`, right, 285, { align: "right" });
 
-  doc.save(`Sarvamangal-donation-acknowledgement-${a.reference}.pdf`);
+  return doc;
 }

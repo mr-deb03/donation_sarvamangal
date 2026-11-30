@@ -1,5 +1,7 @@
 /** Field rules — the same patterns the API checks (donor_by_mobile_helpers.js). */
 
+import { INDIA_PLACES } from "./india-places";
+
 export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 /** Letters, spaces, dots, apostrophes and hyphens; initials ("K") allowed. */
 export const NAME_RE = /^[A-Za-z][A-Za-z .'-]{0,49}$/;
@@ -41,9 +43,32 @@ export function addressPartError(value: string, what: string): string {
   return value.trim() ? "" : `Enter your ${what}.`;
 }
 
-export function pincodeError(value: string): string {
+/**
+ * The "City / district" choices for a state, from src/lib/india-places.ts (built by
+ * scripts/build-india-places.mjs; the API checks the same list). null for a state without one
+ * ("Other"), where the city or town is typed in.
+ */
+export function districtsFor(state: string): readonly string[] | null {
+  return INDIA_PLACES[state]?.districts ?? null;
+}
+
+/** "Ladakh (UT)" → "Ladakh", "Delhi [National Capital Territory (NCT)]" → "Delhi" — for messages. */
+export const shortStateName = (state: string) => state.replace(/\s*\[.*\]$/, "").replace(/\s*\(UT\)$/, "");
+
+export function cityError(city: string, state: string): string {
+  const list = districtsFor(state);
+  if (!list) return city.trim() ? "" : state ? "Enter your city or town." : "Choose your state first.";
+  return list.includes(city) ? "" : "Choose your city or district.";
+}
+
+/** A 6-digit pincode that, for a state with a list, starts the way that state's pincodes do (first 3 digits). */
+export function pincodeError(value: string, state = ""): string {
   if (!value) return "Enter your pincode.";
   if (!PINCODE_RE.test(value)) return "Enter a 6-digit pincode.";
+  const prefixes = INDIA_PLACES[state]?.pincodePrefixes;
+  if (prefixes && !prefixes.includes(value.slice(0, 3))) {
+    return `This pincode isn't in ${shortStateName(state)}. Check the pincode, or the state you chose.`;
+  }
   return "";
 }
 

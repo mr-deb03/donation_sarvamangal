@@ -51,8 +51,19 @@ One page, one form (`src/features/donate/DonateForm.tsx`):
      you? Use your own mobile number, or call us". Nothing more to fill in.
    - **New number:** first name, middle name and surname, all required, and the **address** in four parts, all
      required: **Address** (one box for flat / house no., building or chawl, street, landmark and locality),
-     **City / town**, **Pincode** and **State**. It goes with the Donor ID; the API stores the four joined:
+     **State**, **City / district** and **Pincode**. It goes with the Donor ID; the API stores the four joined:
      "<address>, <city>, <state>, <pincode>".
+     - **City / district** is a dropdown of the chosen state's districts. For Maharashtra, for example, the choices
+       include Mumbai City, Mumbai Suburban, Thane, Pune and Palghar. Renamed districts show both names, as in
+       "Chhatrapati Sambhajinagar (Aurangabad)". The dropdown waits for the state, and changing the state clears a
+       district that isn't in the new one. For the state "Other" it's a box to type in.
+     - **Pincode** must start the way the state's pincodes do (the first three digits, e.g. 400–445 for Maharashtra,
+       403 for Goa). Otherwise: "This pincode isn't in Maharashtra. Check the pincode, or the state you chose." It's
+       checked again when the state changes. For "Other", any 6-digit pincode is accepted.
+     - The districts and prefixes are in `src/lib/india-places.ts`, and the API checks the same data
+       (`constants/india_places.json`). Both are built by `scripts/build-india-places.mjs` from Wikipedia's list of
+       districts (with official renames) and GeoNames' India postal codes. Rebuild both when districts change; don't
+       edit them by hand.
    If the check fails, the names are shown to fill in, and the app checks again when the donor presses Pay.
 3. **PAN — shown only when it's needed**, and then required, with the message "with this gift, your donations in this
    financial year come to ₹1,000 or more…". The API decides, by mobile number (`pan_required`): the donor has no
@@ -70,10 +81,19 @@ One page, one form (`src/features/donate/DonateForm.tsx`):
    Easebuzz window opens.
 6. **Acknowledgement** (`/receipt/:id`) — **only for a payment the API has recorded as successful**
    (`donation_online.payment_status = "success"`, set by Easebuzz's webhook) — never on the Easebuzz window's word
-   alone (owner's call, 29 Nov 2026). Until then the page says "Confirming your payment" and checks the API every 3 s
-   for 90 s, then every 15 s for up to 15 minutes, with "Please don't pay again" and a Check again button; the
+   alone (owner's call, 29 Nov 2026). Until then the page says "Confirming your payment" and checks every 3 s for 90 s,
+   then every 15 s for up to 15 minutes. Each check asks the API to ask Easebuzz directly (`easebuzz_verify_payment`),
+   so a paid donation is confirmed within a few seconds even when Easebuzz's webhook is late or missing. After 90 s
+   it adds "Please don't pay again" and a Check again button. The
    acknowledgement appears by itself once the record says success, with **Download PDF** (`src/lib/acknowledgement-pdf.ts`,
-   drawn with jsPDF, loaded only on click). Failed or cancelled payments get "Try again", which refills the form.
+   drawn with jsPDF, loaded only when needed) and **Share on WhatsApp** (`src/lib/acknowledgement-share.ts`):
+   - **On a phone** (touch screen, and a browser that can share PDFs) it opens the share sheet with the PDF attached and
+     a short message; the donor picks WhatsApp there. The PDF is made as the acknowledgement appears, because browsers
+     only open the share sheet straight from the tap.
+   - **On a computer** it opens WhatsApp (web or app) with the acknowledgement as a message: donor, Donor ID, amount,
+     cause, date and payment reference. A note says to download the PDF and attach it to send that too.
+
+   Failed or cancelled payments get "Try again", which refills the form.
    A payment Easebuzz reports as **pending** (a UPI request still waiting for the bank) is not a failure: the page
    keeps checking and asks the donor not to pay again, and the API keeps the donation pending until Easebuzz reports
    the final result.
@@ -91,10 +111,11 @@ answer it with a 303 to `/receipt/:id`; on Apache, `.htaccess` serves the app fo
 | Call | Endpoint | Notes |
 | --- | --- | --- |
 | Is this mobile registered? Does this gift need a PAN? | `GET /donor/api/v1/get_donor_status_by_mobile/?mobile=&amount=` | **New.** Returns `registered`, `registration_pending`, `name` (`{first_name, middle_name, last_name}` registered to the number, `null` for a new one — split from `full_name` for older records), `pan_required` (for `amount`; `null` without one), `financial_year`, `pan_required_from`. The name is the only personal detail (no PAN, Donor ID, address or yearly total) — anyone who types a number sees the name on it (owner's call, 27 Nov 2026). `pan_required` is the same yes/no that creating the donation gives. |
-| Register a donor | `POST /donor/api/v1/register_donor_by_mobile/` | **New.** `{first_name, middle_name, last_name, mobile, pan_no?, address, city, state, pincode}` (all three names required; for a new donor all four address parts too — address up to 200 characters, city up to 60, 6-digit pincode, a state from the API's `INDIAN_STATES_LIST`, 255 characters in all, else `INVALID_ADDRESS`) → `{status: "registered" \| "pending"}`. Writes `donors_registration`; never registers a mobile (or PAN) twice. A PAN here only finds an existing donor — it isn't stored. |
+| Register a donor | `POST /donor/api/v1/register_donor_by_mobile/` | **New.** `{first_name, middle_name, last_name, mobile, pan_no?, address, city, state, pincode}` (all three names required; for a new donor all four address parts too — address up to 200 characters, city up to 60, 6-digit pincode, a state from the API's `INDIAN_STATES_LIST`, and — for every state but "Other" — a city that is one of that state's districts and a pincode starting like that state's, from `constants/india_places.json`; 255 characters in all, else `INVALID_ADDRESS`) → `{status: "registered" \| "pending"}`. Writes `donors_registration`; never registers a mobile (or PAN) twice. A PAN here only finds an existing donor — it isn't stored. |
 | Create the donation | `POST /donation_online/api/v1/create_donation_by_mobile/` | **New.** `{mobile, amount, purpose_of_donation, pan_no?}` → the `donation_online` row. Enforces the PAN rule (`errorCode: PAN_REQUIRED`); a PAN given is kept on the donation (`pan_no`), refused if it's another donor's. |
 | Start Easebuzz | `POST /payment_integration/api/v1/easebuzz_checkout` | Existing, **changed**: charges the donation's saved amount — refuses a different one (`AMOUNT_MISMATCH`), an unknown donation (`DONATION_NOT_FOUND`) or one already paid (`ALREADY_PAID`). When Easebuzz is down, slow (15 s) or refuses, answers `EASEBUZZ_UNREACHABLE` / `EASEBUZZ_TIMEOUT` / `EASEBUZZ_ERROR` (HTTP 502) — before, an unreachable Easebuzz crashed the whole API process. |
 | Payment status | `GET /donation_online/api/v1/get_donation_online/:id/` | Existing. Updated by Easebuzz's webhook + the API's scheduler (which also asks Easebuzz about payments the webhook missed). |
+| Check a payment now | `POST /payment_integration/api/v1/easebuzz_verify_payment/` | **New** (30 Nov 2026). `{donation_online_id}` → first asks Easebuzz about the donation's unsettled orders and records the answer as the webhook would (same rules as the scheduler's status check, from the moment of checkout), then answers with the same record as `get_donation_online`. Each order is asked about at most once every 4 s, at most 5 questions to Easebuzz at a time, 8 s limit; if Easebuzz is slow or down, it still answers with the record. The receipt page uses it for every check, falling back to `get_donation_online` on an API without it. |
 
 The three new endpoints live in `sarvam_donation_management/src/donor/` and `src/donation_online/`; the shared rules
 (PAN at ₹1,000 or more, financial year, mobile matching, PAN hand-over) are in `src/donor/donor_by_mobile_helpers.js`.
@@ -129,8 +150,9 @@ How the data lands:
   - a **failure or cancellation** only once the order is 30 minutes old (the donor may still be in the payment
     window), and only turns a still-pending donation to `failed`. A later success still wins.
 
-  So a missed webhook delays a donor's acknowledgement by about a minute instead of holding it back for good. The
-  scheduler's log shows each question: `💳 Easebuzz status check: <order> → …`.
+  The receipt page doesn't wait for this: each of its checks (`easebuzz_verify_payment`) asks Easebuzz at once, so a
+  donor with the page open is confirmed within seconds. The scheduler covers a donor who closed the page. The logs
+  show each question: `💳 Easebuzz status check: <order> → …` (scheduler) and `… (receipt page)` (API).
 - Easebuzz may report an order more than once as it settles (`pending`, then `success` or `failure`). `pending` /
   `initiated` leave the donation pending (`helpers.isEasebuzzPending`, in the webhook and the scheduler); a later
   status replaces the stored one, and a recorded `success` is never overwritten. (Before Nov 2026 the first report
@@ -162,13 +184,16 @@ The form needs the three new endpoints. Until the API server has them, every pay
    ```
    router/donor.js                                   (changed — 2 routes added)
    router/donation_online.js                         (changed — 1 route added)
-   src/donor/donor_by_mobile_helpers.js              (new)
+   src/donor/donor_by_mobile_helpers.js              (new — checks city / district and pincode against the state)
+   constants/india_places.json                       (new — the districts and pincode prefixes it checks)
    src/donor/get_donor_status_by_mobile.js           (new)
    src/donor/register_donor_by_mobile.js             (new)
    src/donation_online/create_donation_by_mobile.js  (new)
    src/payment_integration/easebuzz_checkout.js      (changed — charges the saved amount; survives Easebuzz being down)
    src/payment_integration/easebuzz_webhook.js       (changed — failed and pending payments; PAN hand-over)
    src/payment_integration/easebuzz_status_check.js  (new — asks Easebuzz when the webhook is missed)
+   src/payment_integration/easebuzz_verify_payment.js (new — the receipt page's "check now")
+   router/payment_integration.js                     (changed — 1 route added)
    maintenance_job_scheduler.js                      (changed — PAN hand-over; pending payments; runs the status check)
    ```
 
@@ -215,13 +240,16 @@ so the trust keeps its admin pages.
 
 ```
 api/easebuzz-return.js      Vercel only: Easebuzz's POST back → 303 to /receipt/:id
+scripts/build-india-places.mjs   builds lib/india-places.ts and the API's constants/india_places.json
 src/
   config.ts                 env + the trust's facts
   lib/api.ts                every API call, with the response envelope and error codes
   lib/easebuzz.ts           loads Easebuzz's checkout script on demand
   lib/pending.ts            the payment this tab started (sessionStorage)
   lib/reference.ts          causes, suggested amounts, PAN threshold fallback
+  lib/india-places.ts       each state's districts and pincode prefixes (generated — see scripts/)
   lib/acknowledgement-pdf.ts
+  lib/acknowledgement-share.ts   Share on WhatsApp
   features/donate/          DonatePage (link pre-fill), DonateForm, GiftSummary, useDonorStatus
   features/receipt/         ReceiptPage (status polling, acknowledgement, retry)
   components/               layout (header, footer) and ui (Button, Field, Alert, Rupees)

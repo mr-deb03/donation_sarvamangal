@@ -1,5 +1,5 @@
 import { ArrowLeft, Download, LoaderCircle, MessageCircle, Printer, RotateCcw } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
 
 import { Alert } from "@/components/ui/Alert";
@@ -8,7 +8,8 @@ import { Rupees } from "@/components/ui/Rupees";
 import { mainSite, trust, whatsappHref } from "@/config";
 import type { DonateLocationState } from "@/features/donate/DonatePage";
 import type { Acknowledgement } from "@/lib/acknowledgement-pdf";
-import { getDonation, logError, sleep, type DonationOnline } from "@/lib/api";
+import { acknowledgementMessage, canShareAcknowledgementFile, whatsappShareHref } from "@/lib/acknowledgement-share";
+import { logError, sleep, verifyDonation, type DonationOnline } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { isGatewayPending, isGatewaySuccess } from "@/lib/easebuzz";
 import { firstName, formatLongDate, paymentModeLabel, titleCase, toAmount, todayInIndia } from "@/lib/format";
@@ -16,10 +17,10 @@ import { getPending, type PendingPayment } from "@/lib/pending";
 import { causeLabel } from "@/lib/reference";
 
 /**
- * How long to keep asking the API. Easebuzz's webhook writes `easebuzz_payments`, and the
- * API's scheduler copies the result into `donation_online` every 5 seconds. Every 3 s at first,
- * then every 15 s for up to 15 minutes while the page is open — a late webhook still turns into
- * an acknowledgement without the donor doing anything.
+ * How long to keep asking the API. Each check (easebuzz_verify_payment) has the API ask Easebuzz
+ * directly and record a payment it reports, so the donor needn't wait for Easebuzz's webhook (or
+ * the scheduler's fallback, a minute or more later). Every 3 s at first, then every 15 s for up to
+ * 15 minutes while the page is open.
  */
 const FAST_FOR_MS = 90_000;
 const FAST_EVERY_MS = 3_000;
@@ -62,7 +63,8 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
       const started = Date.now();
       while (!ctrl.signal.aborted) {
         try {
-          const r = await getDonation(id, ctrl.signal);
+          // Each check also has the API ask Easebuzz directly, so a late webhook costs seconds.
+          const r = await verifyDonation(id, ctrl.signal);
           setRecord(r);
           const status = String(r.payment_status).toLowerCase();
           if (status === "success" || status === "failed" || gatewayFailed) break;
@@ -104,18 +106,49 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
   };
 
   const donorName = titleCase(record?.donor_name) || pending.donorName;
-  // Shown (and downloadable) only once outcome is "confirmed".
-  const ack: Acknowledgement = {
-    donorName,
-    donorId: record?.donor_id || pending.donorId,
-    date: formatLongDate(record?.request_date || todayInIndia()),
-    cause: causeLabel(record?.purpose_of_donation || pending.cause),
-    mode: paymentModeLabel(record?.payment_mode || gateway?.mode),
-    amount: toAmount(record?.txn_amount) || pending.amount,
-    easebuzzId: record?.merchant_txn_id || gateway?.easepayid || undefined,
-    trustTxnId: record?.txn_id || undefined,
-    reference: pending.orderId,
-  };
+  // Shown (and downloadable, shareable) only once outcome is "confirmed".
+  const ack: Acknowledgement = useMemo(
+    () => ({
+      donorName,
+      donorId: record?.donor_id || pending.donorId,
+      date: formatLongDate(record?.request_date || todayInIndia()),
+      cause: causeLabel(record?.purpose_of_donation || pending.cause),
+      mode: paymentModeLabel(record?.payment_mode || gateway?.mode),
+      amount: toAmount(record?.txn_amount) || pending.amount,
+      easebuzzId: record?.merchant_txn_id || gateway?.easepayid || undefined,
+      trustTxnId: record?.txn_id || undefined,
+      reference: pending.orderId,
+    }),
+    [donorName, record, pending, gateway],
+  );
+
+  // Share on WhatsApp. On a phone the PDF is made as soon as the acknowledgement shows, so the
+  // share sheet can open straight from the tap (browsers refuse it after a wait).
+  const [fileShare] = useState(canShareAcknowledgementFile);
+  const [shareFile, setShareFile] = useState<File | null>(null);
+  const shareMessage = acknowledgementMessage(ack);
+  const shareHref = whatsappShareHref(shareMessage);
+  useEffect(() => {
+    if (outcome !== "confirmed" || !fileShare) return;
+    let live = true;
+    import("@/lib/acknowledgement-pdf")
+      .then(({ acknowledgementPdfFile }) => acknowledgementPdfFile(ack))
+      .then((file) => live && setShareFile(file))
+      .catch((err) => logError("acknowledgement share file", err));
+    return () => {
+      live = false;
+    };
+  }, [outcome, fileShare, ack]);
+  function share(e: MouseEvent<HTMLAnchorElement>) {
+    // Without the PDF ready (or on a computer), the link itself opens WhatsApp with the message.
+    if (!shareFile || !navigator.canShare?.({ files: [shareFile] })) return;
+    e.preventDefault();
+    navigator.share({ files: [shareFile], title: "Donation acknowledgement", text: shareMessage }).catch((err) => {
+      // Closed by the donor: nothing to do. Refused by the browser: WhatsApp with the message instead,
+      // in this tab (a new tab would be blocked by now; Back returns to the acknowledgement).
+      if ((err as DOMException)?.name !== "AbortError") window.location.assign(shareHref);
+    });
+  }
 
   const retry = () =>
     navigate("/", {
@@ -248,6 +281,10 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
                 {pdfState === "busy" ? null : <Download aria-hidden />}
                 Download PDF
               </Button>
+              <LinkButton variant="secondary" size="lg" href={shareHref} target="_blank" rel="noreferrer" onClick={share}>
+                <MessageCircle aria-hidden />
+                Share on WhatsApp
+              </LinkButton>
               {pdfState === "failed" ? (
                 <Button variant="secondary" size="lg" onClick={() => window.print()}>
                   <Printer aria-hidden />
@@ -258,6 +295,12 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
                 Make another donation
               </Button>
             </Actions>
+            {fileShare ? null : (
+              <p className="mt-3 text-sm text-ink-muted">
+                WhatsApp opens with your acknowledgement as a message. To send the PDF as well, download it and attach it
+                in the chat.
+              </p>
+            )}
             <a
               href={mainSite.home}
               className="mt-6 inline-flex min-h-11 items-center gap-1.5 font-medium text-ink underline-offset-4 hover:underline"

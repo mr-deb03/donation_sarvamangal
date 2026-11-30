@@ -266,6 +266,30 @@ export function getDonation(id: number, signal?: AbortSignal) {
   return request<DonationOnline>(`/donation_online/api/v1/get_donation_online/${id}/`, { signal });
 }
 
+let verifyMissing = false;
+
+/**
+ * The donation's record, after the API has asked Easebuzz directly whether it's been paid
+ * (easebuzz_verify_payment) — so the receipt page doesn't wait for Easebuzz's webhook. On an API
+ * without that endpoint (404), the plain record (get_donation_online) instead, from then on.
+ */
+export async function verifyDonation(id: number, signal?: AbortSignal): Promise<DonationOnline> {
+  if (!verifyMissing) {
+    try {
+      return await request<DonationOnline>("/payment_integration/api/v1/easebuzz_verify_payment/", {
+        method: "POST",
+        body: { donation_online_id: id },
+        signal,
+        timeoutMs: 15_000,
+      });
+    } catch (err) {
+      if (!(err instanceof ApiError) || (err.status !== 404 && err.status !== 405)) throw err;
+      verifyMissing = true;
+    }
+  }
+  return getDonation(id, signal);
+}
+
 /* ------------------------------------------------------------------ helpers */
 
 export function sleep(ms: number, signal?: AbortSignal) {

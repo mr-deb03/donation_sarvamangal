@@ -31,8 +31,10 @@ import {
   addressPartError,
   CITY_MAX,
   amountError,
+  cityError,
   cleanDigits,
   cleanPan,
+  districtsFor,
   mobileError,
   nameError,
   panError,
@@ -56,9 +58,9 @@ const ORDER: Field[] = [
   "lastName",
   "pan",
   "address",
+  "state",
   "city",
   "pincode",
-  "state",
   "addressTotal",
   "declaration",
 ];
@@ -101,9 +103,10 @@ const NAME_FIELDS = [
 function addressErrors(f: DonorForm): Errors {
   const found: Errors = {
     address: addressPartError(f.address, "address") || undefined,
-    city: addressPartError(f.city, "city or town") || undefined,
-    pincode: pincodeError(f.pincode) || undefined,
     state: f.state ? undefined : "Choose your state.",
+    // With no state yet, the state's error is enough: the city list waits for it.
+    city: (f.state && cityError(f.city, f.state)) || undefined,
+    pincode: pincodeError(f.pincode, f.state) || undefined,
   };
   if (!Object.values(found).some(Boolean) && joinedAddress(f).length > ADDRESS_MAX) {
     found.addressTotal = `Your address is too long — please shorten it to ${ADDRESS_MAX} characters in all (with city, state and pincode).`;
@@ -161,6 +164,8 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
   const knownDonor = !!status && (status.registered || status.registration_pending);
   // Only a new donor gives an address — it goes with the Donor ID the API creates.
   const addressNeeded = !!status && !knownDonor;
+  /** The chosen state's districts for "City / district" — null for "Other" (typed in) or no state yet. */
+  const cityChoices = districtsFor(form.state);
   /** A known donor's name as registered: shown read-only, never sent back. */
   const registeredName = knownDonor ? (status?.name ?? null) : null;
   // The names appear once the number has been checked — read-only for a known donor, to fill in for
@@ -620,19 +625,75 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
                       }}
                       error={errors.address}
                     />
-                    <TextField
-                      id="don-city"
-                      label="City / town"
+                    <SelectField
+                      id="don-state"
+                      label="State"
                       required
-                      autoComplete="address-level2"
-                      maxLength={CITY_MAX}
-                      value={form.city}
+                      autoComplete="address-level1"
+                      wrapperClassName="col-span-2 sm:col-span-1"
+                      value={form.state}
                       onChange={(e) => {
-                        setField("city", e.target.value);
-                        clearError("addressTotal");
+                        const state = e.target.value;
+                        const choices = districtsFor(state);
+                        // A district from another state's list doesn't carry over.
+                        setForm((prev) => ({ ...prev, state, city: choices && !choices.includes(prev.city) ? "" : prev.city }));
+                        setErrors((prev) => ({
+                          ...prev,
+                          state: undefined,
+                          city: undefined,
+                          addressTotal: undefined,
+                          // A full pincode is checked against the new state straight away.
+                          pincode: form.pincode.length === 6 ? pincodeError(form.pincode, state) || undefined : prev.pincode,
+                        }));
                       }}
-                      error={errors.city}
-                    />
+                      error={errors.state}
+                    >
+                      <option value="">Select state</option>
+                      {INDIAN_STATES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </SelectField>
+                    {form.state && !cityChoices ? (
+                      // "Other": no list to choose from, so the city or town is typed in.
+                      <TextField
+                        id="don-city"
+                        label="City / town"
+                        required
+                        autoComplete="address-level2"
+                        maxLength={CITY_MAX}
+                        wrapperClassName="col-span-2 sm:col-span-1"
+                        value={form.city}
+                        onChange={(e) => {
+                          setField("city", e.target.value);
+                          clearError("addressTotal");
+                        }}
+                        error={errors.city}
+                      />
+                    ) : (
+                      <SelectField
+                        id="don-city"
+                        label="City / district"
+                        required
+                        disabled={!form.state}
+                        hint={form.state ? undefined : "Choose your state first."}
+                        wrapperClassName="col-span-2 sm:col-span-1"
+                        value={form.city}
+                        onChange={(e) => {
+                          setField("city", e.target.value);
+                          clearError("addressTotal");
+                        }}
+                        error={errors.city}
+                      >
+                        <option value="">{form.state ? "Select city / district" : "Select state first"}</option>
+                        {(cityChoices ?? []).map((d) => (
+                          <option key={d} value={d}>
+                            {d}
+                          </option>
+                        ))}
+                      </SelectField>
+                    )}
                     <TextField
                       id="don-pincode"
                       label="Pincode"
@@ -646,29 +707,11 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
                         setField("pincode", cleanDigits(e.target.value, 6));
                         clearError("addressTotal");
                       }}
-                      onBlur={() => form.pincode && setErrors((p) => ({ ...p, pincode: pincodeError(form.pincode) || undefined }))}
+                      onBlur={() =>
+                        form.pincode && setErrors((p) => ({ ...p, pincode: pincodeError(form.pincode, form.state) || undefined }))
+                      }
                       error={errors.pincode}
                     />
-                    <SelectField
-                      id="don-state"
-                      label="State"
-                      required
-                      autoComplete="address-level1"
-                      wrapperClassName="col-span-2 sm:col-span-1"
-                      value={form.state}
-                      onChange={(e) => {
-                        setField("state", e.target.value);
-                        clearError("addressTotal");
-                      }}
-                      error={errors.state}
-                    >
-                      <option value="">Select state</option>
-                      {INDIAN_STATES.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </SelectField>
                   </div>
                   {errors.addressTotal ? (
                     <p id="don-address-total-error" className="mt-2 text-sm font-medium text-crimson">
