@@ -227,6 +227,8 @@ endpoint (404), or an API that can't reach its database. Donors on the live site
 ## Deploy
 
 **On Vercel, step by step** (both sites, environment variables, CORS, DNS cut-over): `../Sarvamangal/DEPLOY.md`.
+**Staging on the VPS** (`staging.donation.sarvamangaleducationtrust.org`, test API): `npm run build:staging`
+(values in `.env.staging`), Apache serving `dist/` — `deploy/vps/` here, steps in `../Sarvamangal/deploy/vps/STAGING.md`.
 
 It's a static single-page app: deploy `dist/`. Every path must fall back to `index.html`:
 `public/.htaccess` does that on Apache, `vercel.json` on Vercel (plus `api/easebuzz-return.js`, the one function, for

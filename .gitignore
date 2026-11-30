@@ -5,6 +5,7 @@ dist
 .env.*
 !.env.example
 !.env.mock
+!.env.staging
 npm-debug.log*
 .DS_Store
 .vscode/*
