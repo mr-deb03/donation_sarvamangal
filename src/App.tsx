@@ -6,6 +6,8 @@ import { ReceiptPage } from "@/features/receipt/ReceiptPage";
 import { NotFound } from "@/pages/NotFound";
 
 const router = createBrowserRouter([
+  // The admin pages: their own layout, and loaded only when opened (donors never download them).
+  { path: "admin/*", lazy: async () => ({ Component: (await import("@/features/admin/AdminApp")).AdminApp }) },
   {
     element: <Layout />,
     children: [

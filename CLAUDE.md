@@ -26,6 +26,10 @@
   (owner's call, 27 Nov 2026) — the only personal detail that public endpoint returns; keep it that way.
 - The acknowledgement (card, PDF and Share on WhatsApp) appears only once the API records the payment as `success` —
   never on the Easebuzz window's response alone (owner's call, 29 Nov 2026).
+- Admin (`/admin`, Dec 2026): the sign-in username and password live in the **API's** `.env`
+  (`DONATION_ADMIN_USERNAME` / `_PASSWORD` / `_TOKEN_SECRET`) — never in this app's `.env`, which Vite bakes into the
+  public JavaScript. Every `/donation_admin/` endpoint but login checks the token (`requireAdmin`). Keep it read-only
+  apart from "Check with Easebuzz", never return Aadhaar, and keep `features/admin/` lazy-loaded.
 - Copy: plain, sentence case, Indian English. Never invent numbers or claims about the trust.
   Donations are for Indian citizens living in India only — say so wherever someone is about to pay.
 - Tokens only (`bg-ink`, `text-crimson`…), no raw hex in components. Touch targets ≥ 44px. Respect reduced motion.

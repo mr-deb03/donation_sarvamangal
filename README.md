@@ -106,6 +106,46 @@ Normally the Easebuzz window reports back to the page. If Easebuzz instead sends
 form **POST**. `api/easebuzz-return.js` (Vercel, via `vercel.json`) and `easebuzzReturn` in `vite.config.ts` (dev)
 answer it with a 303 to `/receipt/:id`; on Apache, `.htaccess` serves the app for POSTs as well.
 
+## Admin — /admin
+
+For the trust's staff (Dec 2026): supervision of donors and online donations. It is loaded only when someone opens
+`/admin`, so donors never download it, and it is kept out of search engines (`noindex`).
+
+- **Overview:** pick a period (this or last financial year, this month, the last 30 or 90 days, or custom dates).
+  - **Needs attention:** donors without a PAN who have given ₹1,000 or more online this financial year; payments still
+    pending after 30 minutes; new donors waiting for a Donor ID. A long wait there means the scheduler may be stopped.
+  - **Figures:** received, waiting for payment, failed or cancelled, and donors.
+  - **Received by month:** a column chart, with each month's figures on hover or keyboard focus, and a table view.
+  - **Received by cause:** largest first.
+- **Donations:** search by name, Donor ID, mobile, order id, Easebuzz id or trust transaction number. Filter by
+  date, status, cause, amount and PAN given. Sort, page through, and **Download CSV** (up to 5,000 rows).
+  A pending payment has **Check with Easebuzz**: the API asks Easebuzz now (checkouts up to 30 days old) and records
+  what it reports, as the webhook would.
+- **Donors:** search by name, Donor ID, mobile, PAN or email. Filter by PAN (on file, not on file, or needed), state,
+  given online (this financial year, or never) and date registered. Sort and Download CSV.
+- **A donor:** their details (no Aadhaar), totals, every online donation, and the receipts the trust issued them.
+  Receipts are still made in the old admin panel.
+
+Everything is read-only apart from Check with Easebuzz.
+
+**Sign-in.** The username and password live in the **API's** `.env`, next to `app.js` and never in git (see
+`sarvam_donation_management/.env.example`):
+
+```
+DONATION_ADMIN_USERNAME=admin
+DONATION_ADMIN_PASSWORD=<at least 10 characters>
+DONATION_ADMIN_TOKEN_SECRET=<at least 32 random characters>
+```
+
+Never put them in **this** app's `.env`: Vite bakes everything there into the public JavaScript. Make the secret
+with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+
+- Signing in gives a token for 8 hours, kept in that browser tab only (sessionStorage).
+- The API reads `.env` when it starts: after changing it, restart the API. A new password or secret signs everyone out.
+- Ten wrong tries from one address, or 50 in all, within 15 minutes block sign-in for 15 minutes.
+- Without those three settings, sign-in answers "Admin sign-in isn't set up on the API yet".
+- In demo mode (`npm run dev:mock`) the sign-in is `admin` / `demo-admin-1`.
+
 ## The API
 
 | Call | Endpoint | Notes |
@@ -116,6 +156,8 @@ answer it with a 303 to `/receipt/:id`; on Apache, `.htaccess` serves the app fo
 | Start Easebuzz | `POST /payment_integration/api/v1/easebuzz_checkout` | Existing, **changed**: charges the donation's saved amount — refuses a different one (`AMOUNT_MISMATCH`), an unknown donation (`DONATION_NOT_FOUND`) or one already paid (`ALREADY_PAID`). When Easebuzz is down, slow (15 s) or refuses, answers `EASEBUZZ_UNREACHABLE` / `EASEBUZZ_TIMEOUT` / `EASEBUZZ_ERROR` (HTTP 502) — before, an unreachable Easebuzz crashed the whole API process. |
 | Payment status | `GET /donation_online/api/v1/get_donation_online/:id/` | Existing. Updated by Easebuzz's webhook + the API's scheduler (which also asks Easebuzz about payments the webhook missed). |
 | Check a payment now | `POST /payment_integration/api/v1/easebuzz_verify_payment/` | **New** (30 Nov 2026). `{donation_online_id}` → first asks Easebuzz about the donation's unsettled orders and records the answer as the webhook would (same rules as the scheduler's status check, from the moment of checkout), then answers with the same record as `get_donation_online`. Each order is asked about at most once every 4 s, at most 5 questions to Easebuzz at a time, 8 s limit; if Easebuzz is slow or down, it still answers with the record. The receipt page uses it for every check, falling back to `get_donation_online` on an API without it. |
+| Admin sign-in | `POST /donation_admin/api/v1/login/` | **New** (Dec 2026). `{username, password}` → `{token, expires_at, username}`, checked against the API's `.env` (`src/donation_admin/admin_common.js`). `WRONG_LOGIN` (401), `TOO_MANY_ATTEMPTS` (429), `ADMIN_NOT_SET_UP` (503). |
+| Admin data | `GET /donation_admin/api/v1/summary/`, `/donations/`, `/donors/`, `/donors/:donor_id/`; `POST /donations/:id/check/` | **New** (Dec 2026). All need `Authorization: Bearer <token>` (else 401 `NOT_SIGNED_IN`). Filters and shapes are described at the top of each file in `src/donation_admin/`. All read-only, except `check`, which asks Easebuzz and records the answer as the webhook would. |
 
 The three new endpoints live in `sarvam_donation_management/src/donor/` and `src/donation_online/`; the shared rules
 (PAN at ₹1,000 or more, financial year, mobile matching, PAN hand-over) are in `src/donor/donor_by_mobile_helpers.js`.
@@ -195,6 +237,9 @@ The form needs the three new endpoints. Until the API server has them, every pay
    src/payment_integration/easebuzz_verify_payment.js (new — the receipt page's "check now")
    router/payment_integration.js                     (changed — 1 route added)
    maintenance_job_scheduler.js                      (changed — PAN hand-over; pending payments; runs the status check)
+   router/index.js                                   (changed — 1 line: the admin routes)
+   router/donation_admin.js                          (new — the admin routes)
+   src/donation_admin/*.js                           (new — 7 files: sign-in and the admin pages' data)
    ```
 
 3. **Check** `APP_BASE_DOMAIN` in the server's `appconfig/<env>/env_config.yaml` is this app's address
@@ -211,6 +256,9 @@ The form needs the three new endpoints. Until the API server has them, every pay
    only after a minute or more, so set the webhook anyway. After a test payment, the scheduler's log should show
    `💳 Easebuzz status check:` lines. If they say "no payment yet (…)" for an order you paid, Easebuzz's message in
    the brackets gives the reason (a wrong key or hash, for example).
+6. **Admin sign-in:** on the server, create `.env` next to `app.js` with `DONATION_ADMIN_USERNAME`,
+   `DONATION_ADMIN_PASSWORD` and `DONATION_ADMIN_TOKEN_SECRET` (see "Admin — /admin" above and `.env.example`), then
+   restart the API. It reads the file with `dotenv`, which is already installed.
 
 Check: `GET <api>/donor/api/v1/get_donor_status_by_mobile/?mobile=9876543210` should answer with JSON, not
 "Cannot GET" — the test API still answered "Cannot GET" on 23 Nov 2026.
@@ -254,5 +302,6 @@ src/
   lib/acknowledgement-share.ts   Share on WhatsApp
   features/donate/          DonatePage (link pre-fill), DonateForm, GiftSummary, useDonorStatus
   features/receipt/         ReceiptPage (status polling, acknowledgement, retry)
+  features/admin/           /admin: AdminApp (sign-in, layout), Overview, Donations, Donors, a donor; adminApi.ts
   components/               layout (header, footer) and ui (Button, Field, Alert, Rupees)
 ```

@@ -18,6 +18,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 
 import { INDIA_PLACES } from "../src/lib/india-places";
+import { handleAdmin, type MockReceipt } from "./mock-admin";
 import { INDIAN_STATES } from "../src/lib/reference";
 
 const PAN_REQUIRED_FROM = 1000;const MOBILE_RE = /^[6-9]\d{9}$/;
@@ -31,6 +32,7 @@ interface Donor {
   pan: string | null;
   /** donors.address — the parts joined with ", " (the scheduler's syncDonorsFromRegistration). */
   address: string;
+  createdAt?: string;
 }
 interface Donation {
   id: number;
@@ -44,6 +46,7 @@ interface Donation {
   accessKey?: string;
   mode?: string;
   easepayid?: string;
+  createdAt?: string;
 }
 
 /** helpers.nameParts on a full name: first word, last word, and whatever is between. */
@@ -64,17 +67,60 @@ export function mockApi(): Plugin {
   let donorSeq = 1;
   let donationSeq = 1000;
   const donors = new Map<string, Donor>();
-  const pendingRegs = new Map<string, { readyAt: number; name: string; address: string }>();
+  const pendingRegs = new Map<string, { readyAt: number; name: string; address: string; createdAt: number }>();
   const donations = new Map<number, Donation>();
+  const receipts: MockReceipt[] = [];
 
-  const addDonor = (mobile: string, name: string, pan: string | null, address = "") => {
-    const donor = { donorId: `SET023A${String(donorSeq++).padStart(6, "0")}`, name: name.toLowerCase(), mobile, pan, address };
+  const addDonor = (mobile: string, name: string, pan: string | null, address = "", createdAt = new Date().toISOString()) => {
+    const donor = { donorId: `SET023A${String(donorSeq++).padStart(6, "0")}`, name: name.toLowerCase(), mobile, pan, address, createdAt };
     donors.set(mobile, donor);
     return donor;
   };
   const asha = addDonor("9876543210", "Asha K Rao", null);
   donations.set(donationSeq, { id: donationSeq++, donorId: asha.donorId, amount: 600, cause: "Health", date: today(), status: "success", pan: null });
   addDonor("9811111111", "Ravi S Iyer", "ABCPD1234F");
+
+  // For the admin pages (/admin): more donors and a year of donations. Not Asha or Ravi — the
+  // form's demo numbers keep their totals. Dates count from the start of this financial year.
+  {
+    const fyStart = financialYear().start;
+    const day = (months: number, d: number) => {
+      const x = new Date(`${fyStart}T00:00:00Z`);
+      x.setUTCMonth(x.getUTCMonth() + months, d);
+      const s = x.toISOString().slice(0, 10);
+      return s > today() ? today() : s;
+    };
+    const give = (donorId: string, date: string, amount: number, cause: string, status: Donation["status"] = "success", extra: Partial<Donation> = {}) => {
+      const id = donationSeq++;
+      const paid = status === "success";
+      donations.set(id, { id, donorId, amount, cause, date, status, pan: null, mode: paid ? "upi" : undefined, easepayid: paid ? `E${1796000000000 + id}` : undefined, createdAt: `${date}T10:00:00+05:30`, ...extra });
+    };
+    const sunita = addDonor("9700000001", "Sunita M Deshpande", null, "Flat 4, Shanti Niwas, Dadar, Mumbai City, Maharashtra, 400014", day(0, 3));
+    give(sunita.donorId, day(0, 12), 500, "Health");
+    give(sunita.donorId, day(3, 8), 700, "Education", "success", { mode: "nb" });
+    const imran = addDonor("9700000002", "Imran A Shaikh", "AAAPS1234K", "12 Park Street, Kolkata, West Bengal, 700016", day(1, 2));
+    give(imran.donorId, day(1, 5), 5000, "Education", "success", { pan: "AAAPS1234K" });
+    give(imran.donorId, day(5, 19), 1500, "Society");
+    give(imran.donorId, day(6, 2), 2500, "Spirituality", "success", { mode: "dc" });
+    receipts.push({ id: 1, donorId: imran.donorId, receiptNo: "R/2026/014", date: day(1, 9), amount: 5000, purpose: "Education", mode: "Online", financialYear: financialYear().label });
+    const lakshmi = addDonor("9700000003", "Lakshmi R Narayanan", "BBBPN5678L", "45 Anna Salai, Chennai, Tamil Nadu, 600002", day(2, 1));
+    give(lakshmi.donorId, day(2, 14), 1500, "Health");
+    give(lakshmi.donorId, day(4, 21), 500, "General Donation", "failed");
+    give(lakshmi.donorId, day(7, 3), 1500, "Health");
+    const prakash = addDonor("9700000004", "Prakash V Patil", null, "Plot 7, Kothrud, Pune, Maharashtra, 411038", day(7, 1));
+    give(prakash.donorId, today(), 900, "Society", "pending", { createdAt: new Date(Date.now() - 2 * 3600_000).toISOString() });
+    addDonor("9700000005", "Neha S Kulkarni", null, "Hiranandani Estate, Thane West, Thane, Maharashtra, 400607");
+    const ramesh = addDonor("9700000006", "Ramesh G Joshi", "CCCPJ9012M", "Dharampeth, Nagpur, Maharashtra, 440010", "2024-02-11");
+    give(ramesh.donorId, day(-4, 15), 10000, "Stationary", "success", { mode: "cc" });
+    receipts.push({ id: 2, donorId: ramesh.donorId, receiptNo: "R/2025/088", date: day(-4, 20), amount: 10000, purpose: "Stationary", mode: "Cheque", financialYear: "previous" });
+  }
+  const adminCtx = {
+    donors: () => [...donors.values()],
+    donations: () => [...donations.values()],
+    receipts,
+    waitingRegistrations: () => [...pendingRegs.values()],
+    panRequiredFrom: PAN_REQUIRED_FROM,
+  };
 
   /** The scheduler: registrations become donors after a few seconds. */
   const runScheduler = () => {
@@ -117,6 +163,8 @@ export function mockApi(): Plugin {
     const path = url.pathname.replace(/\/+$/, "");
     const body = req.method === "POST" ? await readBody(req) : {};
     const str = (k: string) => String(body[k] ?? "").trim();
+
+    if (handleAdmin(adminCtx, req, path, url, body, (code, data, errorCode = 0, error = null) => send(res, code, data, errorCode, error))) return;
 
     if (req.method === "GET" && path === "/donor/api/v1/get_donor_status_by_mobile") {
       const mobile = (url.searchParams.get("mobile") ?? "").replace(/\D/g, "").slice(-10);
@@ -171,7 +219,7 @@ export function mockApi(): Plugin {
         return send(res, 400, null, "INVALID_ADDRESS", "The address is too long — please keep it to 255 characters in all");
       }
       // The PAN only finds an existing donor; it isn't stored with a new registration.
-      pendingRegs.set(mobile, { readyAt: Date.now() + 3000, name: names.join(" "), address });
+      pendingRegs.set(mobile, { readyAt: Date.now() + 3000, name: names.join(" "), address, createdAt: Date.now() });
       return send(res, 200, { status: "pending" });
     }
 
@@ -191,7 +239,7 @@ export function mockApi(): Plugin {
       }
       const id = donationSeq++;
       const cause = str("purpose_of_donation") || "General Donation";
-      donations.set(id, { id, donorId: donor.donorId, amount, cause, date: today(), status: "pending", pan: carriedPan });
+      donations.set(id, { id, donorId: donor.donorId, amount, cause, date: today(), status: "pending", pan: carriedPan, createdAt: new Date().toISOString() });
       return send(res, 200, [{ id, donor_id: donor.donorId, txn_amount: String(amount), purpose_of_donation: cause }]);
     }
 

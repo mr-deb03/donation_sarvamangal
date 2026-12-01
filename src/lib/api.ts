@@ -111,7 +111,12 @@ interface RequestOptions {
   body?: unknown;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Extra headers — the admin pages' "Authorization: Bearer …". */
+  headers?: Record<string, string>;
 }
+
+/** The API call behind every endpoint below; the admin pages (features/admin/adminApi.ts) use it too. */
+export { request as apiRequest };
 
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   // A relative base (the dev mock's "/mock-api") resolves against this site.
@@ -130,6 +135,7 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
       headers: {
         Accept: "application/json",
         ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...opts.headers,
       },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       signal: controller.signal,
