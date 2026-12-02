@@ -3,7 +3,7 @@
  * /admin, so donors never download it. Signing in is checked by the API against the username and
  * password in its own .env (see sarvam_donation_management/src/donation_admin/admin_common.js).
  */
-import { LogOut } from "lucide-react";
+import { ExternalLink, HandCoins, LayoutDashboard, LogOut, UsersRound, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Navigate, NavLink, Route, Routes } from "react-router";
 
@@ -14,12 +14,18 @@ import { trust } from "@/config";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 
+import { AdminContext, initials } from "./admin-utils";
 import { clearSession, getSession, signIn, type AdminSession } from "./adminApi";
 import { DonationsPage } from "./DonationsPage";
 import { DonorPage } from "./DonorPage";
 import { DonorsPage } from "./DonorsPage";
 import { OverviewPage } from "./OverviewPage";
-import { AdminContext } from "./admin-utils";
+
+const NAV: { to: string; label: string; icon: LucideIcon; end?: boolean }[] = [
+  { to: "/admin", label: "Overview", icon: LayoutDashboard, end: true },
+  { to: "/admin/donations", label: "Donations", icon: HandCoins },
+  { to: "/admin/donors", label: "Donors", icon: UsersRound },
+];
 
 export function AdminApp() {
   const [session, setSession] = useState<AdminSession | null>(getSession);
@@ -59,59 +65,123 @@ export function AdminApp() {
 
   return (
     <AdminContext.Provider value={{ session, signOut }}>
-      <div className="min-h-dvh bg-paper-2">
-        <AdminHeader username={session.username} onSignOut={() => signOut()} />
-        <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 lg:px-8">
-          <Routes>
-            <Route index element={<OverviewPage />} />
-            <Route path="donations" element={<DonationsPage />} />
-            <Route path="donors" element={<DonorsPage />} />
-            <Route path="donors/:donorId" element={<DonorPage />} />
-            <Route path="*" element={<Navigate to="/admin" replace />} />
-          </Routes>
-        </main>
+      <div className="min-h-dvh bg-paper-2 lg:flex">
+        <Sidebar username={session.username} onSignOut={() => signOut()} />
+        <div className="min-w-0 flex-1">
+          <TopBar onSignOut={() => signOut()} />
+          <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 lg:px-10 lg:pt-10">
+            <Routes>
+              <Route index element={<OverviewPage />} />
+              <Route path="donations" element={<DonationsPage />} />
+              <Route path="donors" element={<DonorsPage />} />
+              <Route path="donors/:donorId" element={<DonorPage />} />
+              <Route path="*" element={<Navigate to="/admin" replace />} />
+            </Routes>
+          </main>
+        </div>
       </div>
     </AdminContext.Provider>
   );
 }
 
-function AdminHeader({ username, onSignOut }: { username: string; onSignOut: () => void }) {
-  const tab = ({ isActive }: { isActive: boolean }) =>
-    cn(
-      "inline-flex min-h-11 items-center rounded-full px-4 text-[0.95rem] font-semibold whitespace-nowrap transition-colors",
-      isActive ? "bg-white text-ink" : "text-white/80 hover:bg-white/10 hover:text-white",
-    );
+function Brand({ light = true }: { light?: boolean }) {
   return (
-    <header className="bg-ink text-white">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3 sm:px-6 lg:px-8">
+    <div className="flex items-center gap-3">
+      <img src="/logo-mark.png" alt="" width={40} height={40} className="size-10 rounded-full bg-white p-0.5" />
+      <p className="leading-tight">
+        <span className={cn("block font-display text-lg font-semibold", light ? "text-white" : "text-ink")}>{trust.wordmarkTop}</span>
+        <span className={cn("block text-[0.68rem] font-semibold tracking-[0.16em] uppercase", light ? "text-ink-200" : "text-ink-muted")}>
+          Donation admin
+        </span>
+      </p>
+    </div>
+  );
+}
+
+/** Desktop: the ink column on the left. */
+function Sidebar({ username, onSignOut }: { username: string; onSignOut: () => void }) {
+  return (
+    <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col bg-ink px-4 py-6 text-white lg:flex">
+      <div className="px-2">
+        <Brand />
+      </div>
+      <nav aria-label="Admin" className="mt-10 flex flex-col gap-1">
+        {NAV.map(({ to, label, icon: Icon, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            className={({ isActive }) =>
+              cn(
+                "relative flex min-h-11 items-center gap-3 rounded-xl px-3 font-semibold transition-colors",
+                isActive
+                  ? "bg-white/10 text-white before:absolute before:inset-y-2 before:-left-4 before:w-1 before:rounded-r-full before:bg-marigold"
+                  : "text-ink-200 hover:bg-white/5 hover:text-white",
+              )
+            }
+          >
+            <Icon className="size-5" aria-hidden />
+            {label}
+          </NavLink>
+        ))}
+        <a
+          href="/"
+          target="_blank"
+          rel="noreferrer"
+          className="mt-4 flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium text-ink-200 hover:bg-white/5 hover:text-white"
+        >
+          <ExternalLink className="size-4" aria-hidden />
+          Open the donation page
+        </a>
+      </nav>
+      <div className="mt-auto rounded-2xl bg-white/5 p-3">
         <div className="flex items-center gap-3">
-          <img src="/logo-mark.png" alt="" width={36} height={36} className="size-9 rounded-full bg-white" />
-          <p className="leading-tight">
-            <span className="block font-display text-lg font-semibold text-white">{trust.wordmarkTop}</span>
-            <span className="block text-xs font-semibold tracking-[0.16em] text-white/70 uppercase">Donation admin</span>
+          <span aria-hidden className="grid size-9 place-items-center rounded-full bg-marigold text-sm font-semibold text-ink">
+            {initials(username)}
+          </span>
+          <p className="min-w-0 text-sm leading-tight">
+            <span className="block text-ink-200">Signed in as</span>
+            <span className="block truncate font-semibold text-white">{username}</span>
           </p>
         </div>
-        <nav aria-label="Admin" className="order-last -mx-1 flex w-full gap-1 overflow-x-auto px-1 sm:order-none sm:w-auto">
-          <NavLink to="/admin" end className={tab}>
-            Overview
-          </NavLink>
-          <NavLink to="/admin/donations" className={tab}>
-            Donations
-          </NavLink>
-          <NavLink to="/admin/donors" className={tab}>
-            Donors
-          </NavLink>
-        </nav>
-        <div className="flex items-center gap-3 text-sm">
-          <span className="hidden text-white/70 md:inline">
-            Signed in as <span className="font-semibold text-white">{username}</span>
-          </span>
-          <Button variant="outline-light" size="sm" onClick={onSignOut}>
-            <LogOut aria-hidden />
-            Sign out
-          </Button>
-        </div>
+        <Button variant="outline-light" size="sm" className="mt-3 w-full" onClick={onSignOut}>
+          <LogOut aria-hidden />
+          Sign out
+        </Button>
       </div>
+    </aside>
+  );
+}
+
+/** Phones and tablets: the ink bar on top, with the pages as tabs. */
+function TopBar({ onSignOut }: { onSignOut: () => void }) {
+  return (
+    <header className="bg-ink text-white lg:hidden">
+      <div className="flex items-center justify-between gap-3 px-4 pt-3 sm:px-6">
+        <Brand />
+        <Button variant="outline-light" size="sm" onClick={onSignOut} aria-label="Sign out">
+          <LogOut aria-hidden />
+          <span className="hidden sm:inline">Sign out</span>
+        </Button>
+      </div>
+      <nav aria-label="Admin" className="flex gap-1 overflow-x-auto px-3 pt-3 pb-3 sm:px-5">
+        {NAV.map(({ to, label, icon: Icon, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            className={({ isActive }) =>
+              cn(
+                "inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[0.95rem] font-semibold whitespace-nowrap transition-colors",
+                isActive ? "bg-white text-ink" : "text-ink-200 hover:bg-white/10 hover:text-white",
+              )
+            }
+          >
+            <Icon className="size-4" aria-hidden />
+            {label}
+          </NavLink>
+        ))}
+      </nav>
     </header>
   );
 }
@@ -140,17 +210,14 @@ function SignIn({ expired, onSignedIn }: { expired: boolean; onSignedIn: (s: Adm
   }
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-paper-2 px-4 py-12">
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-ink px-4 py-12">
       <div className="w-full max-w-sm">
-        <div className="mb-6 flex items-center justify-center gap-3">
-          <img src="/logo-mark.png" alt="" width={44} height={44} className="size-11" />
-          <p className="leading-tight">
-            <span className="block font-display text-xl font-semibold text-ink">{trust.wordmarkTop}</span>
-            <span className="block text-xs font-semibold tracking-[0.16em] text-ink-muted uppercase">Donation admin</span>
-          </p>
+        <div className="mb-8 flex justify-center">
+          <Brand />
         </div>
-        <form onSubmit={submit} noValidate className="rounded-2xl bg-white p-6 ring-1 ring-line">
+        <form onSubmit={submit} noValidate className="rounded-3xl bg-white p-6 shadow-[0_24px_60px_-24px_rgb(0_0_0/0.5)] sm:p-8">
           <h1 className="text-2xl font-semibold">Sign in</h1>
+          <p className="mt-1 text-sm text-ink-muted">Supervise donors and online donations.</p>
           {expired ? (
             <Alert tone="info" role="status" className="mt-4">
               Your session ended. Please sign in again.
@@ -160,6 +227,7 @@ function SignIn({ expired, onSignedIn }: { expired: boolean; onSignedIn: (s: Adm
             <TextField
               id="admin-username"
               label="Username"
+              required
               autoComplete="username"
               autoCapitalize="none"
               spellCheck={false}
@@ -169,6 +237,7 @@ function SignIn({ expired, onSignedIn }: { expired: boolean; onSignedIn: (s: Adm
             <TextField
               id="admin-password"
               label="Password"
+              required
               type="password"
               autoComplete="current-password"
               value={password}
@@ -187,7 +256,7 @@ function SignIn({ expired, onSignedIn }: { expired: boolean; onSignedIn: (s: Adm
             <p className="mt-4 text-center text-sm text-ink-muted">Demo mode: admin / demo-admin-1</p>
           ) : null}
         </form>
-        <p className="mt-4 text-center text-sm text-ink-muted">For the trust's staff only.</p>
+        <p className="mt-6 text-center text-sm text-ink-200">For the trust's staff only.</p>
       </div>
     </div>
   );

@@ -80,6 +80,43 @@ export function describe(err: unknown): string {
 
 export const rupees = (n: number) => `₹${formatAmount(Math.round(n))}`;
 
+/** "Ravi S Iyer" → "RI"; empty → "?" */
+export function initials(name: string | null | undefined) {
+  const words = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "?";
+  return ((words[0][0] ?? "") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
+}
+
+/** The change from `before` to `now`, in per cent; null when there's nothing to compare with. */
+export function pctChange(now: number, before: number): number | null {
+  if (!before) return null;
+  return ((now - before) / before) * 100;
+}
+
+/** "2026-04-01" moved by whole years (29 Feb lands on 28 Feb). */
+export function shiftYears(date: string, years: number) {
+  const [y, m, d] = date.split("-").map(Number);
+  const last = new Date(Date.UTC(y + years, m, 0)).getUTCDate();
+  return `${y + years}-${String(m).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
+}
+
+/**
+ * "City, State" from an address saved as "<line>, <city>, <state>, <pincode>" (the donation app's
+ * form); older free-form addresses come back whole.
+ */
+export function placeOf(address: string | null | undefined) {
+  if (!address) return "";
+  const parts = address.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 4 && /^\d{6}$/.test(parts[parts.length - 1])) return `${parts[parts.length - 3]}, ${parts[parts.length - 2]}`;
+  return address;
+}
+
+/** Copy-ready mobile for tel: and wa.me links: 10 digits, or null. */
+export function mobileDigits(mobile: string | null | undefined) {
+  const d = (mobile ?? "").replace(/\D/g, "").slice(-10);
+  return /^[6-9]\d{9}$/.test(d) ? d : null;
+}
+
 /** "2026-11-29" → "29 Nov 2026" */
 export function shortDate(value: string | null | undefined) {
   if (!value) return "—";
@@ -88,8 +125,9 @@ export function shortDate(value: string | null | undefined) {
   return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }).format(d);
 }
 
-export const th = "px-3 py-2.5 text-left text-xs font-semibold tracking-wide text-ink-muted uppercase whitespace-nowrap first:pl-0 last:pr-0";
-export const td = "px-3 py-3 align-top first:pl-0 last:pr-0";
+/** Table cells. The tables run edge to edge in their cards: the first and last cells add pl-6 / pr-6. */
+export const th = "px-3 py-2.5 text-left text-xs font-semibold tracking-wide text-ink-muted uppercase whitespace-nowrap";
+export const td = "px-3 py-3 align-top";
 export const tdNum = cn(td, "text-right tabular-nums whitespace-nowrap");
 
 /* ------------------------------------------------------------------ CSV */

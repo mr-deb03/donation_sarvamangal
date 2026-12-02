@@ -42,7 +42,7 @@ All three are baked into the build (they're public). Set them in the host's buil
 
 One page, one form (`src/features/donate/DonateForm.tsx`):
 
-1. **Cause** — Health, Education, Society, Spirituality, or "General donation". **Amount** — chips (₹500 / ₹1,500 / ₹5,000, the main site's tiers) or any whole-rupee amount.
+1. **Cause** — Health, Education, Society, Mental Health, or "General donation". **Amount** — chips (₹500 / ₹1,500 / ₹5,000, the main site's tiers) or any whole-rupee amount.
    Both are pre-filled from the main site's link (`?amount=1500&cause=health`) and stay editable.
 2. **Mobile number first** — it identifies the donor. As soon as it's typed, the app asks the API whether it already
    has a Donor ID — and, for the amount chosen, whether this gift needs a PAN (again whenever the amount or the number
@@ -111,20 +111,27 @@ answer it with a 303 to `/receipt/:id`; on Apache, `.htaccess` serves the app fo
 For the trust's staff (Dec 2026): supervision of donors and online donations. It is loaded only when someone opens
 `/admin`, so donors never download it, and it is kept out of search engines (`noindex`).
 
+The layout: an ink sidebar on desktop (Overview, Donations, Donors, who's signed in, Sign out), and an ink top bar with
+the pages as tabs on phones and tablets. On phones, the tables become one card per row.
+
 - **Overview:** pick a period (this or last financial year, this month, the last 30 or 90 days, or custom dates).
   - **Needs attention:** donors without a PAN who have given ₹1,000 or more online this financial year; payments still
     pending after 30 minutes; new donors waiting for a Donor ID. A long wait there means the scheduler may be stopped.
-  - **Figures:** received, waiting for payment, failed or cancelled, and donors.
+  - **Figures:** received, waiting for payment, failed or cancelled, and new donors. Received and new donors show
+    the change against the same dates a year earlier.
   - **Received by month:** a column chart, with each month's figures on hover or keyboard focus, and a table view.
-  - **Received by cause:** largest first.
-- **Donations:** search by name, Donor ID, mobile, order id, Easebuzz id or trust transaction number. Filter by
-  date, status, cause, amount and PAN given. Sort, page through, and **Download CSV** (up to 5,000 rows).
-  A pending payment has **Check with Easebuzz**: the API asks Easebuzz now (checkouts up to 30 days old) and records
-  what it reports, as the webhook would.
-- **Donors:** search by name, Donor ID, mobile, PAN or email. Filter by PAN (on file, not on file, or needed), state,
-  given online (this financial year, or never) and date registered. Sort and Download CSV.
-- **A donor:** their details (no Aadhaar), totals, every online donation, and the receipts the trust issued them.
-  Receipts are still made in the old admin panel.
+  - **Received by cause:** largest first, with each cause's share.
+  - **Recent donations:** the latest six, and **Top donors** of this financial year.
+- **Donations:** Paid / Pending / Failed tabs and a search box (name, Donor ID, mobile, order id, Easebuzz id or
+  trust transaction number). **Filters** opens date, cause, amount, PAN given and sort; the filters in use show as
+  chips, each removable. Page through, and **Download CSV** (up to 5,000 rows). **Details** opens a side panel:
+  amount, status, the donor, payment mode and every reference, each with a copy button. A pending payment has
+  **Check with Easebuzz**: the API asks Easebuzz now (checkouts up to 30 days old) and records what it reports, as
+  the webhook would.
+- **Donors:** PAN tabs (on file, not on file, needed) and a search box (name, Donor ID, mobile, PAN or email).
+  **Filters** opens state, given online (this financial year, or never), date registered and sort. Download CSV.
+- **A donor:** a profile with the Donor ID (copy), Call and WhatsApp; their details (no Aadhaar) and totals; and tabs
+  for every online donation and the receipts the trust issued them. Receipts are still made in the old admin panel.
 
 Everything is read-only apart from Check with Easebuzz.
 
@@ -200,7 +207,9 @@ How the data lands:
   status replaces the stored one, and a recorded `success` is never overwritten. (Before Nov 2026 the first report
   won, so a UPI payment reported `pending` was marked failed and its later `success` was dropped as a duplicate.)
 - The cause is saved in `donation_online.purpose_of_donation` as `Health`, `Education`, `Society`, `Spirituality` or
-  `General Donation` (the value already used for open gifts).
+  `General Donation` (the value already used for open gifts). `Spirituality` is the cause now called **Mental Health**
+  (owner, 2 Dec 2026: "we don't use the word Spirituality"): only its name changed, so its saved value, like its
+  link slug `spirituality`, stays as it was, and earlier donations and the old admin panel still match it.
 - The financial-year total counts `donation_online` rows with `payment_status = 'success'` for that Donor ID.
 
 ## Connected to the main site

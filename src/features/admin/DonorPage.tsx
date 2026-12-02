@@ -1,20 +1,27 @@
-/** /admin/donors/:donorId — one donor: their details, online donations and the receipts the trust issued. */
-import { ArrowLeft } from "lucide-react";
+/** /admin/donors/:donorId — one donor: profile, totals, online donations and the receipts the trust issued. */
+import { ArrowLeft, ChevronRight, HandCoins, Mail, MessageCircle, Phone, ReceiptText, Wallet } from "lucide-react";
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { Alert } from "@/components/ui/Alert";
+import { Button } from "@/components/ui/Button";
+import { cn } from "@/lib/cn";
 import { paymentModeLabel } from "@/lib/format";
 import { causeLabel } from "@/lib/reference";
 
-import { getDonor } from "./adminApi";
-import { CheckButton, Refs } from "./DonationsPage";
-import { financialYearOf, rupees, shortDate, td, tdNum, th, useAdminData } from "./admin-utils";
-import { Card, LoadError, Loading, StatusBadge, TableWrap } from "./ui";
+import { financialYearOf, mobileDigits, rupees, shortDate, td, tdNum, th, useAdminData } from "./admin-utils";
+import { getDonor, type DonorDetail } from "./adminApi";
+import { DonationDrawer, type DonationLike } from "./DonationsPage";
+import { Avatar, Card, CopyButton, EmptyState, LoadError, Loading, StatTile, StatusBadge, TableWrap } from "./ui";
+
+const action = "inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[0.95rem] font-semibold ring-1 ring-ink/15 ring-inset text-ink hover:bg-paper-2";
 
 export function DonorPage() {
   const { donorId = "" } = useParams();
   const { data, error, loading, reload } = useAdminData((signal) => getDonor(donorId, signal), donorId);
   const fy = financialYearOf();
+  const [tab, setTab] = useState<"donations" | "receipts">("donations");
+  const [open, setOpen] = useState<DonationLike | null>(null);
 
   return (
     <>
@@ -25,13 +32,8 @@ export function DonorPage() {
       {error ? <LoadError error={error} onRetry={reload} /> : null}
       {!data && loading ? <Loading /> : null}
       {data ? (
-        <div className="mt-2 space-y-6">
-          <div>
-            <h1 className="text-3xl font-semibold">{data.donor.name || data.donor.donor_id}</h1>
-            <p className="mt-1 text-ink-muted">
-              Donor ID <b className="text-ink">{data.donor.donor_id}</b> · registered {shortDate(data.donor.registered_on)}
-            </p>
-          </div>
+        <div className="mt-3 space-y-6">
+          <Profile data={data} />
 
           {data.pan_needed ? (
             <Alert tone="warning" title="PAN needed">
@@ -40,121 +42,199 @@ export function DonorPage() {
             </Alert>
           ) : null}
 
+          <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3">
+            <StatTile icon={HandCoins} tone="success" label={`This financial year (${fy.label})`} value={rupees(data.totals.fy_total)} />
+            <StatTile icon={Wallet} label="All online donations" value={rupees(data.totals.online_total)} note={`${data.totals.online_count} paid`} />
+            <StatTile
+              icon={ReceiptText}
+              label="Receipts issued"
+              value={rupees(data.totals.receipts_total)}
+              note={`${data.receipts.length} receipt${data.receipts.length === 1 ? "" : "s"}`}
+            />
+          </div>
+
           <div className="grid gap-6 lg:grid-cols-3">
-            <Card title="Details">
+            <Card title="Details" className="self-start">
               <dl className="space-y-3 text-[0.95rem]">
                 <Detail label="Mobile" value={[data.donor.mobile, data.donor.mobile2].filter(Boolean).join(", ")} />
                 <Detail label="Email" value={data.donor.email} />
-                <Detail label="PAN" value={data.donor.pan_no} />
+                <Detail label="PAN" value={data.donor.pan_no} copy="PAN" />
                 <Detail label="Address" value={data.donor.address} />
               </dl>
             </Card>
-            <div className="grid grid-cols-2 gap-3 self-start lg:col-span-2 lg:grid-cols-3">
-              <Figure label={`This financial year (${fy.label})`} value={rupees(data.totals.fy_total)} />
-              <Figure label="All online donations" value={rupees(data.totals.online_total)} note={`${data.totals.online_count} paid`} />
-              <Figure label="Receipts issued" value={rupees(data.totals.receipts_total)} note={`${data.receipts.length} receipt${data.receipts.length === 1 ? "" : "s"}`} />
-            </div>
+
+            <Card className="lg:col-span-2" flush>
+              <div role="tablist" aria-label="Donor's records" className="flex gap-1 border-b border-line px-3 pt-3 sm:px-4">
+                {(
+                  [
+                    ["donations", `Online donations (${data.donations.length})`],
+                    ["receipts", `Receipts (${data.receipts.length})`],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    id={`tab-${id}`}
+                    aria-selected={tab === id}
+                    aria-controls={`panel-${id}`}
+                    onClick={() => setTab(id)}
+                    className={cn(
+                      "-mb-px inline-flex min-h-11 items-center border-b-2 px-3 font-semibold transition-colors",
+                      tab === id ? "border-crimson text-ink" : "border-transparent text-ink-muted hover:text-ink",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+                {tab === "donations" ? (
+                  data.donations.length ? (
+                    <TableWrap busy={loading}>
+                      <table className="min-w-full text-[0.95rem]">
+                        <caption className="sr-only">Online donations</caption>
+                        <thead className="bg-paper-2/70">
+                          <tr className="border-b border-line">
+                            <th className={cn(th, "pl-6")}>Date</th>
+                            <th className={th}>Cause</th>
+                            <th className={`${th} text-right`}>Amount</th>
+                            <th className={th}>Status</th>
+                            <th className={th}>Payment</th>
+                            <th className={cn(th, "pr-6")}>
+                              <span className="sr-only">Details</span>
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.donations.map((d) => (
+                            <tr key={d.id} className="border-b border-line/70 transition-colors last:border-0 hover:bg-paper-2/60">
+                              <td className={cn(td, "pl-6 whitespace-nowrap")}>
+                                {shortDate(d.date)}
+                                <span className="block text-sm text-ink-muted tabular-nums">No. {d.id}</span>
+                              </td>
+                              <td className={td}>{causeLabel(d.cause)}</td>
+                              <td className={cn(tdNum, "font-semibold text-ink")}>{rupees(d.amount)}</td>
+                              <td className={td}>
+                                <StatusBadge status={d.status} />
+                              </td>
+                              <td className={cn(td, "text-sm")}>{d.mode ? paymentModeLabel(d.mode) : <span className="text-ink-muted">—</span>}</td>
+                              <td className={cn(td, "pr-6 text-right")}>
+                                <Button variant="ghost" size="sm" onClick={() => setOpen(d)} aria-label={`Details of donation ${d.id}`}>
+                                  Details
+                                  <ChevronRight aria-hidden />
+                                </Button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </TableWrap>
+                  ) : (
+                    <EmptyState icon={HandCoins} title="No online donations yet" />
+                  )
+                ) : data.receipts.length ? (
+                  <TableWrap>
+                    <table className="min-w-full text-[0.95rem]">
+                      <caption className="sr-only">Receipts issued</caption>
+                      <thead className="bg-paper-2/70">
+                        <tr className="border-b border-line">
+                          <th className={cn(th, "pl-6")}>Receipt</th>
+                          <th className={th}>Date</th>
+                          <th className={th}>Purpose</th>
+                          <th className={`${th} text-right`}>Amount</th>
+                          <th className={th}>Mode</th>
+                          <th className={cn(th, "pr-6")}>Financial year</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.receipts.map((r) => (
+                          <tr key={r.id} className="border-b border-line/70 last:border-0">
+                            <td className={cn(td, "pl-6 font-semibold whitespace-nowrap text-ink")}>{r.receipt_no || "—"}</td>
+                            <td className={cn(td, "whitespace-nowrap")}>{shortDate(r.receipt_date)}</td>
+                            <td className={td}>{r.purpose || "—"}</td>
+                            <td className={cn(tdNum, "font-semibold text-ink")}>{rupees(r.amount)}</td>
+                            <td className={td}>
+                              {r.mode_of_payment || "—"}
+                              {r.transaction_no ? <span className="block text-sm text-ink-muted">{r.transaction_no}</span> : null}
+                            </td>
+                            <td className={cn(td, "pr-6")}>{r.financial_year || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </TableWrap>
+                ) : (
+                  <EmptyState icon={ReceiptText} title="No receipts issued yet">
+                    Receipts are made in the trust's admin panel.
+                  </EmptyState>
+                )}
+              </div>
+            </Card>
           </div>
-
-          <Card title="Online donations">
-            {data.donations.length ? (
-              <TableWrap busy={loading}>
-                <table className="min-w-full text-[0.95rem]">
-                  <caption className="sr-only">Online donations</caption>
-                  <thead>
-                    <tr className="border-b border-line">
-                      <th className={th}>Date</th>
-                      <th className={th}>Cause</th>
-                      <th className={`${th} text-right`}>Amount</th>
-                      <th className={th}>Status</th>
-                      <th className={th}>Payment</th>
-                      <th className={th}>References</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.donations.map((d) => (
-                      <tr key={d.id} className="border-b border-line/70 last:border-0">
-                        <td className={`${td} whitespace-nowrap`}>{shortDate(d.date)}</td>
-                        <td className={td}>{causeLabel(d.cause)}</td>
-                        <td className={tdNum}>{rupees(d.amount)}</td>
-                        <td className={td}>
-                          <StatusBadge status={d.status} />
-                          {d.status === "pending" ? <CheckButton id={d.id} onChanged={reload} /> : null}
-                        </td>
-                        <td className={`${td} text-sm`}>
-                          {d.mode ? paymentModeLabel(d.mode) : <span className="text-ink-muted">—</span>}
-                          {d.pan_given ? <span className="block text-ink-muted">PAN {d.pan_given}</span> : null}
-                        </td>
-                        <td className={`${td} text-sm text-ink-muted`}>
-                          <Refs d={d} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </TableWrap>
-            ) : (
-              <p className="py-6 text-ink-muted">No online donations yet.</p>
-            )}
-          </Card>
-
-          <Card title="Receipts issued">
-            {data.receipts.length ? (
-              <TableWrap>
-                <table className="min-w-full text-[0.95rem]">
-                  <caption className="sr-only">Receipts issued</caption>
-                  <thead>
-                    <tr className="border-b border-line">
-                      <th className={th}>Receipt</th>
-                      <th className={th}>Date</th>
-                      <th className={th}>Purpose</th>
-                      <th className={`${th} text-right`}>Amount</th>
-                      <th className={th}>Mode</th>
-                      <th className={th}>Financial year</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.receipts.map((r) => (
-                      <tr key={r.id} className="border-b border-line/70 last:border-0">
-                        <td className={`${td} whitespace-nowrap font-semibold text-ink`}>{r.receipt_no || "—"}</td>
-                        <td className={`${td} whitespace-nowrap`}>{shortDate(r.receipt_date)}</td>
-                        <td className={td}>{r.purpose || "—"}</td>
-                        <td className={tdNum}>{rupees(r.amount)}</td>
-                        <td className={td}>
-                          {r.mode_of_payment || "—"}
-                          {r.transaction_no ? <span className="block text-sm text-ink-muted">{r.transaction_no}</span> : null}
-                        </td>
-                        <td className={td}>{r.financial_year || "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </TableWrap>
-            ) : (
-              <p className="py-6 text-ink-muted">No receipts issued yet. Receipts are made in the trust's admin panel.</p>
-            )}
-          </Card>
         </div>
       ) : null}
+
+      <DonationDrawer
+        d={open ? { ...open, ...data?.donations.find((x) => x.id === open.id) } : null}
+        onClose={() => setOpen(null)}
+        onChanged={reload}
+      />
     </>
   );
 }
 
-function Detail({ label, value }: { label: string; value: string | null | undefined }) {
+function Profile({ data }: { data: DonorDetail }) {
+  const d = data.donor;
+  const mobile = mobileDigits(d.mobile);
   return (
-    <div>
-      <dt className="text-sm font-semibold text-ink-muted">{label}</dt>
-      <dd className="mt-0.5 text-ink">{value || "—"}</dd>
-    </div>
+    <section className="rounded-3xl bg-white p-5 ring-1 ring-line sm:p-6">
+      <div className="flex flex-wrap items-center gap-4">
+        <Avatar name={d.name} size="lg" />
+        <div className="min-w-0 flex-1">
+          <h1 className="text-[1.75rem] font-semibold sm:text-3xl">{d.name || d.donor_id}</h1>
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 text-ink-muted">
+            <span className="inline-flex items-center gap-1">
+              Donor ID <b className="text-ink tabular-nums">{d.donor_id}</b>
+              <CopyButton value={d.donor_id} label="Donor ID" />
+            </span>
+            <span aria-hidden>·</span>
+            <span>registered {shortDate(d.registered_on)}</span>
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {mobile ? (
+            <>
+              <a href={`tel:+91${mobile}`} className={action}>
+                <Phone className="size-4" aria-hidden />
+                Call
+              </a>
+              <a href={`https://wa.me/91${mobile}`} target="_blank" rel="noreferrer" className={action}>
+                <MessageCircle className="size-4" aria-hidden />
+                WhatsApp
+              </a>
+            </>
+          ) : null}
+          {d.email ? (
+            <a href={`mailto:${d.email}`} className={action}>
+              <Mail className="size-4" aria-hidden />
+              Email
+            </a>
+          ) : null}
+        </div>
+      </div>
+    </section>
   );
 }
 
-function Figure({ label, value, note }: { label: string; value: string; note?: string }) {
+function Detail({ label, value, copy }: { label: string; value: string | null | undefined; copy?: string }) {
   return (
-    <div className="rounded-2xl bg-white p-4 ring-1 ring-line sm:p-5">
-      <p className="text-sm font-semibold text-ink-muted">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-ink">{value}</p>
-      {note ? <p className="mt-1 text-sm text-ink-muted">{note}</p> : null}
+    <div>
+      <dt className="text-sm font-semibold text-ink-muted">{label}</dt>
+      <dd className="mt-0.5 flex items-center gap-1 break-words text-ink">
+        <span className="min-w-0">{value || "—"}</span>
+        {value && copy ? <CopyButton value={value} label={copy} /> : null}
+      </dd>
     </div>
   );
 }

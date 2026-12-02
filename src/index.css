@@ -178,6 +178,18 @@
   }
 }
 
+/* The admin pages' side panel (features/admin/ui.tsx → Drawer); used only under motion-safe. */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes slide-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
 @media print {
   header,
   footer,

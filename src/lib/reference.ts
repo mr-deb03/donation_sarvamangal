@@ -5,12 +5,17 @@
  * its Donate links send ?cause=<slug> (donateHref()). `value` is what's saved in
  * donation_online.purpose_of_donation; "General Donation" is the value the API already uses
  * for an open gift. Taglines are the main site's.
+ *
+ * "Mental Health" was "Spirituality" until 2 Dec 2026 (owner: "we don't use the word
+ * Spirituality"). Only the name changed: like the main site, its slug stays `spirituality`, and
+ * the saved value stays "Spirituality", so earlier donations, the API and the old admin panel
+ * all keep matching it. causeLabel() shows it as Mental Health everywhere a donor or admin reads it.
  */
 export const CAUSES = [
   { slug: "health", value: "Health", label: "Health", tagline: "Care that comes to you" },
   { slug: "education", value: "Education", label: "Education", tagline: "Tools, skills and confidence" },
   { slug: "society", value: "Society", label: "Society", tagline: "Cleaner streets, kinder neighbourhoods" },
-  { slug: "spirituality", value: "Spirituality", label: "Spirituality", tagline: "Calm minds, steady hearts" },
+  { slug: "spirituality", value: "Spirituality", label: "Mental Health", tagline: "Calm minds, steady hearts" },
   {
     slug: "general",
     value: "General Donation",
