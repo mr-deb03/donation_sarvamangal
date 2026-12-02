@@ -9,7 +9,7 @@ import { Navigate, NavLink, Route, Routes } from "react-router";
 
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
-import { TextField } from "@/components/ui/Field";
+import { PasswordField, TextField } from "@/components/ui/Field";
 import { trust } from "@/config";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -234,11 +234,10 @@ function SignIn({ expired, onSignedIn }: { expired: boolean; onSignedIn: (s: Adm
               value={username}
               onChange={(e) => setUsername(e.target.value)}
             />
-            <TextField
+            <PasswordField
               id="admin-password"
               label="Password"
               required
-              type="password"
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
