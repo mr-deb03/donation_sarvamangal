@@ -34,7 +34,7 @@ restarts. None of it is in a production build.
 | --- | --- |
 | `VITE_API_BASE_URL` | The sarvam_donation_management API. Test: `https://api-test-donation.sarvamangaleducationtrust.org`. Local: `http://localhost:9997`. |
 | `VITE_EASEBUZZ_ENV` | `test` or `prod`. **Must match the API's `payment_config.yaml`** (`testpay.easebuzz.in` = test, `pay.easebuzz.in` = prod). |
-| `VITE_MAIN_SITE_URL` | The main website. The privacy, terms and contact links go here. The logo and every "Back to website" link go, for now, to `https://sarvamangaleducationtrust.vercel.app/` instead (`mainSite.home` in `src/config.ts`, owner's call, 29 Nov 2026). |
+| `VITE_MAIN_SITE_URL` | The main website. The privacy, terms and contact links go here. The logo and every "Back to website" link go, for now, to `https://staging.sarvamangaleducationtrust.org/` instead, in every build (`mainSite.home` in `src/config.ts`, owner's call, 3 Dec 2026; the Vercel address before that). |
 
 All three are baked into the build (they're public). Set them in the host's build settings for production.
 
@@ -86,12 +86,17 @@ One page, one form (`src/features/donate/DonateForm.tsx`):
    so a paid donation is confirmed within a few seconds even when Easebuzz's webhook is late or missing. After 90 s
    it adds "Please don't pay again" and a Check again button. The
    acknowledgement appears by itself once the record says success, with **Download PDF** (`src/lib/acknowledgement-pdf.ts`,
-   drawn with jsPDF, loaded only when needed) and **Share on WhatsApp** (`src/lib/acknowledgement-share.ts`):
-   - **On a phone** (touch screen, and a browser that can share PDFs) it opens the share sheet with the PDF attached and
-     a short message; the donor picks WhatsApp there. The PDF is made as the acknowledgement appears, because browsers
-     only open the share sheet straight from the tap.
-   - **On a computer** it opens WhatsApp (web or app) with the acknowledgement as a message: donor, Donor ID, amount,
-     cause, date and payment reference. A note says to download the PDF and attach it to send that too.
+   drawn with jsPDF, loaded once the acknowledgement shows) and **Share on WhatsApp** (`src/lib/acknowledgement-share.ts`),
+   which sends the PDF itself wherever a website can:
+   - **A browser that can share files** (phones; Chrome or Edge on Windows; Safari on a Mac): the device's share menu
+     opens with the PDF, and the donor picks WhatsApp there (the WhatsApp app, where it's installed). The file goes on
+     its own, with no message alongside: with one, some WhatsApp versions drop the attachment.
+   - **WhatsApp Web, or a browser that can't share files** (Firefox on a computer): a website can't attach a file to
+     WhatsApp Web, so one click saves the PDF to the device and opens WhatsApp with the acknowledgement as a message
+     (donor, Donor ID, amount, cause, date and payment reference); the page then says to attach the PDF: the paperclip,
+     then Document. On a computer that has a share menu, "Using WhatsApp Web?" under the buttons does the same.
+   - The PDF is made as the acknowledgement appears, because browsers only open a share menu, or a new tab, straight
+     from the click.
 
    Failed or cancelled payments get "Try again", which refills the form.
    A payment Easebuzz reports as **pending** (a UPI request still waiting for the bank) is not a failure: the page

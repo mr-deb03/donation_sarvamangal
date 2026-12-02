@@ -8,7 +8,7 @@ import { Rupees } from "@/components/ui/Rupees";
 import { mainSite, trust, whatsappHref } from "@/config";
 import type { DonateLocationState } from "@/features/donate/DonatePage";
 import type { Acknowledgement } from "@/lib/acknowledgement-pdf";
-import { acknowledgementMessage, canShareAcknowledgementFile, whatsappShareHref } from "@/lib/acknowledgement-share";
+import { acknowledgementMessage, canShareAcknowledgementFile, onComputer, saveFile, whatsappShareHref } from "@/lib/acknowledgement-share";
 import { logError, sleep, verifyDonation, type DonationOnline } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { isGatewayPending, isGatewaySuccess } from "@/lib/easebuzz";
@@ -122,14 +122,17 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
     [donorName, record, pending, gateway],
   );
 
-  // Share on WhatsApp. On a phone the PDF is made as soon as the acknowledgement shows, so the
-  // share sheet can open straight from the tap (browsers refuse it after a wait).
+  // Share on WhatsApp — the PDF itself where the browser can share files (the device's share menu),
+  // else the PDF saved to the device and WhatsApp opened with the message, to attach it there.
+  // The PDF is made as soon as the acknowledgement shows, so either happens straight from the
+  // click (browsers refuse a share menu, or a new tab, after a wait).
   const [fileShare] = useState(canShareAcknowledgementFile);
+  const [computer] = useState(onComputer);
   const [shareFile, setShareFile] = useState<File | null>(null);
-  const shareMessage = acknowledgementMessage(ack);
-  const shareHref = whatsappShareHref(shareMessage);
+  const [pdfSaved, setPdfSaved] = useState(false);
+  const shareHref = whatsappShareHref(acknowledgementMessage(ack));
   useEffect(() => {
-    if (outcome !== "confirmed" || !fileShare) return;
+    if (outcome !== "confirmed") return;
     let live = true;
     import("@/lib/acknowledgement-pdf")
       .then(({ acknowledgementPdfFile }) => acknowledgementPdfFile(ack))
@@ -138,16 +141,28 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
     return () => {
       live = false;
     };
-  }, [outcome, fileShare, ack]);
+  }, [outcome, ack]);
+  /** Saves the PDF for the donor to attach in WhatsApp (their link opens WhatsApp with the message). */
+  function savePdfToAttach() {
+    if (shareFile) saveFile(shareFile);
+    else void download();
+    setPdfSaved(true);
+  }
   function share(e: MouseEvent<HTMLAnchorElement>) {
-    // Without the PDF ready (or on a computer), the link itself opens WhatsApp with the message.
-    if (!shareFile || !navigator.canShare?.({ files: [shareFile] })) return;
-    e.preventDefault();
-    navigator.share({ files: [shareFile], title: "Donation acknowledgement", text: shareMessage }).catch((err) => {
-      // Closed by the donor: nothing to do. Refused by the browser: WhatsApp with the message instead,
-      // in this tab (a new tab would be blocked by now; Back returns to the acknowledgement).
-      if ((err as DOMException)?.name !== "AbortError") window.location.assign(shareHref);
-    });
+    if (fileShare && shareFile && navigator.canShare?.({ files: [shareFile] })) {
+      e.preventDefault();
+      // The file alone: with a message alongside, some WhatsApp versions drop the attachment.
+      navigator.share({ files: [shareFile], title: "Donation acknowledgement" }).catch((err) => {
+        // Closed by the donor: nothing to do. Refused by the browser: save the PDF and open
+        // WhatsApp with the message, in this tab (a new tab would be blocked by now).
+        if ((err as DOMException)?.name === "AbortError") return;
+        savePdfToAttach();
+        window.location.assign(shareHref);
+      });
+      return;
+    }
+    // No share menu for files here: the link opens WhatsApp with the message; the PDF is saved to attach.
+    savePdfToAttach();
   }
 
   const retry = () =>
@@ -295,10 +310,30 @@ function Receipt({ id, pending }: { id: number; pending: PendingPayment }) {
                 Make another donation
               </Button>
             </Actions>
-            {fileShare ? null : (
+            {pdfSaved ? (
+              <p role="status" className="mt-3 text-sm text-ink-soft">
+                The PDF is saved to your downloads ({shareFile?.name ?? "Sarvamangal-donation-acknowledgement.pdf"}). In
+                WhatsApp, open the chat and attach it: the paperclip, then Document.
+              </p>
+            ) : fileShare ? (
+              computer ? (
+                <p className="mt-3 text-sm text-ink-muted">
+                  Using WhatsApp Web?{" "}
+                  <a
+                    href={shareHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={savePdfToAttach}
+                    className="inline-flex min-h-11 items-center font-semibold text-ink underline underline-offset-4"
+                  >
+                    Open it with the message, and save the PDF to attach
+                  </a>
+                </p>
+              ) : null
+            ) : (
               <p className="mt-3 text-sm text-ink-muted">
-                WhatsApp opens with your acknowledgement as a message. To send the PDF as well, download it and attach it
-                in the chat.
+                WhatsApp opens with your acknowledgement as a message, and the PDF is saved to your downloads to attach in
+                the chat.
               </p>
             )}
             <a

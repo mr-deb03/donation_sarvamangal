@@ -13,10 +13,11 @@ export const MAIN_SITE_URL = trimSlash(import.meta.env.VITE_MAIN_SITE_URL || "ht
 /** Pages on the main site this app links to. */
 export const mainSite = {
   /**
-   * The logo and every "Back to website" link. For now (owner's call, 29 Nov 2026) the main site's
-   * Vercel address; once the main site is live on its own domain, set this back to `${MAIN_SITE_URL}/`.
+   * The logo and every "Back to website" link. For now the main site's staging address (owner's call,
+   * 3 Dec 2026; it was the Vercel address from 29 Nov), in every build; once the main site is live on its
+   * own domain, set this back to `${MAIN_SITE_URL}/`.
    */
-  home: "https://sarvamangaleducationtrust.vercel.app/",
+  home: "https://staging.sarvamangaleducationtrust.org/",
   about: `${MAIN_SITE_URL}/about`,
   events: `${MAIN_SITE_URL}/events`,
   contact: `${MAIN_SITE_URL}/contact`,
