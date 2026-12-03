@@ -1,6 +1,8 @@
 /**
  * /admin — the overview: a period, what needs attention, headline figures (with the change against
- * the same period a year earlier), received by month and by cause, recent donations and top donors.
+ * the same period a year earlier), the tally, received by month and by cause, recent donations and top
+ * donors. "Received" is online donations plus the old admin panel's receipts that aren't for an online
+ * payment (the API's admin_tally.js); with an API older than that, online donations only.
  */
 import {
   ArrowRight,
@@ -10,6 +12,7 @@ import {
   HandCoins,
   IdCard,
   Inbox,
+  ReceiptText,
   Table2,
   TriangleAlert,
   UserRoundPlus,
@@ -25,7 +28,7 @@ import { cn } from "@/lib/cn";
 import { causeLabel } from "@/lib/reference";
 
 import { financialYearOf, indiaToday, pctChange, rupees, shiftYears, shortDate, useAdminData } from "./admin-utils";
-import { getDonations, getDonors, getSummary, type Summary } from "./adminApi";
+import { getDonations, getDonors, getSummary, type Money, type Summary } from "./adminApi";
 import { Avatar, Card, EmptyState, LoadError, Loading, PageHeader, StatTile, StatusBadge } from "./ui";
 
 /* ------------------------------------------------------------------ period */
@@ -105,7 +108,7 @@ function PeriodFilter({ from, to, onChange }: { from: string; to: string; onChan
 
 /* ------------------------------------------------------------------ page */
 
-const count = (n: number, what: string) => `${n.toLocaleString("en-IN")} ${what}${n === 1 ? "" : "s"}`;
+const count = (n: number, what: string, plural = `${what}s`) => `${n.toLocaleString("en-IN")} ${n === 1 ? what : plural}`;
 
 export function OverviewPage() {
   const [params, setParams] = useSearchParams();
@@ -126,7 +129,11 @@ export function OverviewPage() {
     <>
       <PageHeader
         title="Overview"
-        description={`Online donations from ${shortDate(from)} to ${shortDate(to)}.`}
+        description={
+          data && !data.receipts
+            ? `Online donations from ${shortDate(from)} to ${shortDate(to)}.`
+            : `Online donations and the old admin panel's receipts, from ${shortDate(from)} to ${shortDate(to)}.`
+        }
         actions={<PeriodFilter from={from} to={to} onChange={(f, t) => setParams({ from: f, to: t })} />}
       />
 
@@ -140,9 +147,13 @@ export function OverviewPage() {
               icon={HandCoins}
               tone="success"
               label="Received"
-              value={rupees(data.donations.success.amount)}
-              note={count(data.donations.success.count, "donation")}
-              delta={prev ? { pct: pctChange(data.donations.success.amount, prev.donations.success.amount), against } : null}
+              value={rupees(receivedOf(data).amount)}
+              note={
+                data.receipts
+                  ? `${rupees(data.donations.success.amount)} online · ${rupees(data.receipts.other.amount)} other receipts`
+                  : count(data.donations.success.count, "donation")
+              }
+              delta={prev ? { pct: pctChange(receivedOf(data).amount, receivedOf(prev).amount), against } : null}
               href={`/admin/donations?status=success&${periodQuery}`}
             />
             <StatTile
@@ -170,6 +181,7 @@ export function OverviewPage() {
               href="/admin/donors"
             />
           </div>
+          <TallyCard s={data} />
           <div className="grid gap-6 lg:grid-cols-5">
             <Card
               title="Received by month"
@@ -251,6 +263,130 @@ export function OverviewPage() {
         </div>
       ) : null}
     </>
+  );
+}
+
+/** The period's total received: online + other receipts, or online only from an older API. */
+const receivedOf = (s: Summary): Money => s.received ?? s.donations.success;
+
+/** The chart colours: online donations, and the old panel's receipts that are added to them. */
+const ONLINE = "bg-ink";
+const RECEIPTS = "bg-marigold";
+
+function Swatch({ className }: { className: string }) {
+  return <span aria-hidden className={cn("inline-block size-3 shrink-0 rounded-[3px]", className)} />;
+}
+
+function Legend({ className }: { className?: string }) {
+  return (
+    <p className={cn("mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-soft", className)}>
+      <span className="inline-flex items-center gap-1.5">
+        <Swatch className={ONLINE} />
+        Online
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <Swatch className={RECEIPTS} />
+        Other receipts (old panel)
+      </span>
+    </p>
+  );
+}
+
+/**
+ * How "Received" adds up: online donations, plus the old panel's receipts, less those for an online payment
+ * (matched by the API — admin_tally.js), so no payment is counted twice.
+ */
+function TallyCard({ s }: { s: Summary }) {
+  const t = s.receipts;
+  if (!t) return null;
+  const online = s.donations.success;
+  const how = [
+    t.for_online.by_reference ? `${count(t.for_online.by_reference, "receipt")} by transaction no.` : "",
+    t.for_online.by_donor_amount_date ? `${t.for_online.by_donor_amount_date} by donor, amount and date (within a month)` : "",
+  ].filter(Boolean);
+  return (
+    <Card title="Tally">
+      <p className="-mt-1 text-sm text-ink-muted">
+        How the total received adds up. A receipt in the old admin panel for an online payment is counted once, as the online donation.
+      </p>
+      <div className="mt-4 grid gap-x-10 gap-y-6 lg:grid-cols-5">
+        <table className="w-full text-[0.95rem] lg:col-span-3">
+          <caption className="sr-only">Tally of donations received</caption>
+          <thead className="sr-only">
+            <tr>
+              <th scope="col">What</th>
+              <th scope="col">How many</th>
+              <th scope="col">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            <TallyRow label="Online donations, paid" note="Easebuzz, by payment date" money={online} swatch={ONLINE} />
+            <TallyRow
+              label="Receipts in the old admin panel"
+              note={t.by === "financial_year" ? "By financial year (FIN. YEAR in the receipt sheet)" : "By receipt date"}
+              money={t.all}
+            />
+            <TallyRow
+              label="Less: receipts for online payments"
+              note={
+                t.for_online.count
+                  ? `Matched ${how.join(", ")}.${t.for_online.duplicates ? ` ${count(t.for_online.duplicates, "is a second receipt", "are second receipts")} for the same payment.` : ""}`
+                  : "None in this period."
+              }
+              money={t.for_online}
+              minus
+            />
+            <TallyRow label="Total received" money={receivedOf(s)} total />
+          </tbody>
+        </table>
+        <div className="lg:col-span-2">
+          <h3 className="flex items-center gap-2 font-sans text-sm font-semibold text-ink">
+            <Swatch className={RECEIPTS} />
+            Other receipts, by mode of payment
+          </h3>
+          {t.by_mode.length ? (
+            <ul className="mt-2 divide-y divide-line">
+              {t.by_mode.map((m) => (
+                <li key={m.mode} className="flex items-baseline justify-between gap-3 py-2 text-[0.95rem]">
+                  <span className="text-ink">{m.mode}</span>
+                  <span className="text-ink-soft tabular-nums">
+                    {rupees(m.amount)} <span className="text-ink-muted">· {m.count}</span>
+                  </span>
+                </li>
+              ))}
+              <li className="flex items-baseline justify-between gap-3 py-2 text-[0.95rem] font-semibold">
+                <span className="text-ink">Added to online</span>
+                <span className="text-ink tabular-nums">{rupees(t.other.amount)}</span>
+              </li>
+            </ul>
+          ) : (
+            <p className="mt-2 flex items-center gap-2 text-sm text-ink-muted">
+              <ReceiptText className="size-4" aria-hidden />
+              No other receipts in this period.
+            </p>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function TallyRow({ label, note, money, swatch, minus, total }: { label: string; note?: string; money: Money; swatch?: string; minus?: boolean; total?: boolean }) {
+  return (
+    <tr className={cn("align-top", total ? "border-t-2 border-ink" : "border-b border-line")}>
+      <th scope="row" className={cn("py-2.5 pr-3 text-left", total ? "text-lg font-semibold text-ink" : "font-medium text-ink")}>
+        <span className="flex items-center gap-2">
+          {swatch ? <Swatch className={swatch} /> : null}
+          {label}
+        </span>
+        {note ? <span className="mt-0.5 block text-sm font-normal text-ink-muted">{note}</span> : null}
+      </th>
+      <td className="py-2.5 pr-3 text-right whitespace-nowrap text-ink-muted tabular-nums">{money.count.toLocaleString("en-IN")}</td>
+      <td className={cn("py-2.5 text-right whitespace-nowrap tabular-nums", total ? "text-lg font-semibold text-ink" : "font-semibold text-ink")}>
+        {minus && money.amount ? "−" : ""}
+        {rupees(money.amount)}
+      </td>
+    </tr>
   );
 }
 
@@ -350,16 +486,25 @@ const monthName = (ym: string, long = false) =>
     new Date(`${ym}-01T00:00:00Z`),
   );
 
-/** Every month from `from` to `to` (at most 36), with zeros where nothing was received. */
+/** Every month from `from` to `to` (at most 36), with zeros where nothing was received: online, other receipts, both. */
 function monthsBetween(s: Summary) {
-  const byMonth = new Map(s.by_month.map((m) => [m.month, m]));
-  const out: { month: string; amount: number; count: number }[] = [];
+  const online = new Map(s.by_month.map((m) => [m.month, m]));
+  const receipts = new Map((s.receipts?.by_month ?? []).map((m) => [m.month, m]));
+  const out: { month: string; amount: number; count: number; online: number; receipts: number }[] = [];
   let [y, m] = s.from.slice(0, 7).split("-").map(Number);
   const end = s.to.slice(0, 7);
   while (out.length < 36) {
     const key = `${y}-${String(m).padStart(2, "0")}`;
     if (key > end) break;
-    out.push({ month: key, amount: byMonth.get(key)?.amount ?? 0, count: byMonth.get(key)?.count ?? 0 });
+    const o = online.get(key);
+    const r = receipts.get(key);
+    out.push({
+      month: key,
+      online: o?.amount ?? 0,
+      receipts: r?.amount ?? 0,
+      amount: (o?.amount ?? 0) + (r?.amount ?? 0),
+      count: (o?.count ?? 0) + (r?.count ?? 0),
+    });
     m += 1;
     if (m > 12) {
       m = 1;
@@ -398,7 +543,8 @@ function TableToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
 function MonthlyChart({ s, asTable }: { s: Summary; asTable: boolean }) {
   const months = monthsBetween(s);
   const { top, ticks } = niceScale(Math.max(0, ...months.map((m) => m.amount)));
-  const peak = months.reduce((best, m) => (m.amount > best.amount ? m : best), months[0] ?? { month: "", amount: 0, count: 0 });
+  const peak = months.reduce((best, m) => (m.amount > best.amount ? m : best), months[0] ?? { month: "", amount: 0, count: 0, online: 0, receipts: 0 });
+  const split = !!s.receipts;
   const every = months.length > 18 ? 3 : months.length > 12 ? 2 : 1;
 
   if (!months.some((m) => m.amount > 0)) return <EmptyState icon={HandCoins} title="Nothing received in this period" />;
@@ -409,7 +555,9 @@ function MonthlyChart({ s, asTable }: { s: Summary; asTable: boolean }) {
         <thead>
           <tr className="border-b border-line text-left text-xs tracking-wide text-ink-muted uppercase">
             <th className="py-2 font-semibold">Month</th>
-            <th className="py-2 text-right font-semibold">Donations</th>
+            <th className="py-2 text-right font-semibold">{split ? "Donations and receipts" : "Donations"}</th>
+            {split ? <th className="py-2 text-right font-semibold">Online</th> : null}
+            {split ? <th className="py-2 text-right font-semibold">Other receipts</th> : null}
             <th className="py-2 text-right font-semibold">Received</th>
           </tr>
         </thead>
@@ -418,7 +566,9 @@ function MonthlyChart({ s, asTable }: { s: Summary; asTable: boolean }) {
             <tr key={m.month} className="border-b border-line/70">
               <td className="py-2">{monthName(m.month, true)}</td>
               <td className="py-2 text-right tabular-nums">{m.count}</td>
-              <td className="py-2 text-right tabular-nums">{rupees(m.amount)}</td>
+              {split ? <td className="py-2 text-right tabular-nums">{rupees(m.online)}</td> : null}
+              {split ? <td className="py-2 text-right tabular-nums">{rupees(m.receipts)}</td> : null}
+              <td className="py-2 text-right font-semibold tabular-nums">{rupees(m.amount)}</td>
             </tr>
           ))}
         </tbody>
@@ -427,6 +577,8 @@ function MonthlyChart({ s, asTable }: { s: Summary; asTable: boolean }) {
   }
   return (
     <figure>
+      {/* Room under it for the tallest column's label. */}
+      {split ? <Legend className="mb-7" /> : null}
       <div className="relative h-60 pl-14">
         {/* Hairline gridlines with clean ticks, the baseline included. */}
         {ticks.map((t) => (
@@ -437,15 +589,20 @@ function MonthlyChart({ s, asTable }: { s: Summary; asTable: boolean }) {
         <ol className="absolute inset-0 left-14 flex items-end">
           {months.map((m, i) => {
             const h = top ? (m.amount / top) * 100 : 0;
-            const label = `${monthName(m.month, true)}: ${rupees(m.amount)} received, ${count(m.count, "donation")}`;
+            const parts = split ? ` (${rupees(m.online)} online, ${rupees(m.receipts)} other receipts)` : "";
+            const label = `${monthName(m.month, true)}: ${rupees(m.amount)} received${parts}, ${count(m.count, "donation")}`;
             return (
               <li key={m.month} className="group relative flex h-full flex-1 items-end justify-center">
                 {/* The whole slot is the hover/focus target, not just the column. */}
                 <span tabIndex={0} aria-label={label} className="absolute inset-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ink/40" />
+                {/* Online at the foot, the other receipts stacked on top. */}
                 <span
-                  className="pointer-events-none w-[60%] max-w-6 rounded-t-[4px] bg-ink transition-colors group-focus-within:bg-ink-soft group-hover:bg-ink-soft"
+                  className="pointer-events-none flex w-[60%] max-w-6 flex-col overflow-hidden rounded-t-[4px] transition-opacity group-focus-within:opacity-80 group-hover:opacity-80"
                   style={{ height: `${h}%`, minHeight: m.amount > 0 ? 2 : 0 }}
-                />
+                >
+                  {m.receipts > 0 ? <span className={RECEIPTS} style={{ height: `${(m.receipts / m.amount) * 100}%` }} /> : null}
+                  {m.online > 0 ? <span className={cn("flex-1", ONLINE, m.receipts > 0 && "border-t border-white")} /> : null}
+                </span>
                 {m.month === peak.month && m.amount > 0 ? (
                   <span className="pointer-events-none absolute text-xs font-semibold text-ink tabular-nums" style={{ bottom: `calc(${h}% + 4px)` }}>
                     {tick(m.amount)}
@@ -461,6 +618,11 @@ function MonthlyChart({ s, asTable }: { s: Summary; asTable: boolean }) {
                   }}
                 >
                   <span className="block text-sm font-semibold">{rupees(m.amount)}</span>
+                  {split ? (
+                    <span className="block text-white/90">
+                      {rupees(m.online)} online · {rupees(m.receipts)} receipts
+                    </span>
+                  ) : null}
                   <span className="block text-white/75">
                     {monthName(m.month, true)} · {count(m.count, "donation")}
                   </span>
@@ -485,33 +647,74 @@ function MonthlyChart({ s, asTable }: { s: Summary; asTable: boolean }) {
 
 /* ------------------------------------------------------------------ received by cause */
 
+/** Online causes and the other receipts' purposes, under one name (Spirituality and Mental Health are one). */
+function causesOf(s: Summary) {
+  const rows = new Map<string, { label: string; online: number; receipts: number; count: number; onlineCause?: string }>();
+  const add = (value: string, amount: number, n: number, online: boolean) => {
+    const label = causeLabel(value) || value;
+    const row = rows.get(label.toLowerCase()) ?? { label, online: 0, receipts: 0, count: 0 };
+    if (online) {
+      row.online += amount;
+      row.onlineCause = value;
+    } else row.receipts += amount;
+    row.count += n;
+    rows.set(label.toLowerCase(), row);
+  };
+  for (const c of s.by_cause) add(c.cause, c.amount, c.count, true);
+  for (const p of s.receipts?.by_purpose ?? []) add(p.purpose, p.amount, p.count, false);
+  return [...rows.values()].map((r) => ({ ...r, amount: r.online + r.receipts })).sort((a, b) => b.amount - a.amount);
+}
+
 function CauseBars({ s, periodQuery }: { s: Summary; periodQuery: string }) {
-  if (!s.by_cause.length) return <EmptyState icon={HandCoins} title="Nothing received in this period" />;
-  const max = Math.max(...s.by_cause.map((c) => c.amount));
-  const total = s.by_cause.reduce((n, c) => n + c.amount, 0);
+  const rows = causesOf(s);
+  if (!rows.length) return <EmptyState icon={HandCoins} title="Nothing received in this period" />;
+  const max = Math.max(...rows.map((c) => c.amount));
+  const total = rows.reduce((n, c) => n + c.amount, 0);
+  const split = !!s.receipts;
   return (
-    <ul className="space-y-4">
-      {s.by_cause.map((c) => (
-        <li key={c.cause}>
-          <Link to={`/admin/donations?status=success&cause=${encodeURIComponent(c.cause)}&${periodQuery}`} className="group block rounded-lg outline-offset-4">
-            <span className="flex items-baseline justify-between gap-3 text-[0.95rem]">
-              <span className="font-semibold text-ink group-hover:underline">{causeLabel(c.cause)}</span>
-              <span className="text-ink-soft tabular-nums">
-                {rupees(c.amount)}{" "}
-                <span className="text-ink-muted">
-                  · {c.count} · {total ? Math.round((c.amount / total) * 100) : 0}%
+    <>
+      {split ? <Legend /> : null}
+      <ul className="space-y-4">
+        {rows.map((c) => {
+          const body = (
+            <>
+              <span className="flex items-baseline justify-between gap-3 text-[0.95rem]">
+                <span className={cn("font-semibold text-ink", c.onlineCause && "group-hover:underline")}>{c.label}</span>
+                <span className="text-ink-soft tabular-nums">
+                  {rupees(c.amount)}{" "}
+                  <span className="text-ink-muted">
+                    · {c.count} · {total ? Math.round((c.amount / total) * 100) : 0}%
+                  </span>
                 </span>
               </span>
-            </span>
-            <span className="mt-1.5 block h-3 rounded-r-[4px] bg-paper-2">
-              <span
-                className="block h-full rounded-r-[4px] bg-ink transition-colors group-hover:bg-ink-soft"
-                style={{ width: `${max ? Math.max(1, (c.amount / max) * 100) : 0}%` }}
-              />
-            </span>
-          </Link>
-        </li>
-      ))}
-    </ul>
+              {split && c.online && c.receipts ? (
+                <span className="block text-sm text-ink-muted tabular-nums">
+                  {rupees(c.online)} online · {rupees(c.receipts)} receipts
+                </span>
+              ) : null}
+              <span className="mt-1.5 flex h-3 overflow-hidden rounded-r-[4px] bg-paper-2">
+                <span className={cn("h-full transition-opacity group-hover:opacity-80", ONLINE)} style={{ width: `${max ? (c.online / max) * 100 : 0}%` }} />
+                <span className={cn("h-full transition-opacity group-hover:opacity-80", RECEIPTS)} style={{ width: `${max ? (c.receipts / max) * 100 : 0}%` }} />
+              </span>
+            </>
+          );
+          return (
+            <li key={c.label}>
+              {/* The list of online donations for this cause; a cause with only receipts has no such list. */}
+              {c.onlineCause ? (
+                <Link
+                  to={`/admin/donations?status=success&cause=${encodeURIComponent(c.onlineCause)}&${periodQuery}`}
+                  className="group block rounded-lg outline-offset-4"
+                >
+                  {body}
+                </Link>
+              ) : (
+                <div>{body}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }

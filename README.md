@@ -124,8 +124,24 @@ the pages as tabs on phones and tablets. On phones, the tables become one card p
     pending after 30 minutes; new donors waiting for a Donor ID. A long wait there means the scheduler may be stopped.
   - **Figures:** received, waiting for payment, failed or cancelled, and new donors. Received and new donors show
     the change against the same dates a year earlier.
-  - **Received by month:** a column chart, with each month's figures on hover or keyboard focus, and a table view.
-  - **Received by cause:** largest first, with each cause's share.
+  - **Received** is online donations plus the old admin panel's receipts (the `donations` table, from the trust's
+    receipt sheet) that aren't for an online payment, so no payment is counted twice (Dec 2026). The **Tally** card
+    shows how it adds up: online donations paid (by payment date), receipts in the old panel (by receipt date), less
+    the receipts for online payments, equals total received; and the other receipts by mode of payment (cash,
+    cheque…). The API matches a receipt to an online payment (`src/donation_admin/admin_tally.js`):
+    - by its transaction no. (the sheet's TRN. NO/CHQ. NO.) being the payment's Easebuzz id, bank reference, order
+      id or trust txn no. (spaces and case ignored). A second receipt with the same reference is counted as a
+      duplicate, not as money again;
+    - otherwise, when it isn't cash, cheque or DD: the same donor and amount, dated 2 days before to 31 days after
+      the payment (the closest one).
+    Which receipts are in the period: for a whole financial year (the two presets), those whose **FIN. YEAR** (the
+    sheet's column, `donations.financial_year`) is that year, as the trust's books count them. For 2025–26 that's
+    ₹50,08,477 in 796 receipts; by receipt date it would be ₹50,07,510 in 794 (checked with the owner, 3 Dec 2026).
+    For any other period, by receipt date. In the month chart a receipt dated outside the year counts in its first or
+    last month. With an API from before this, Received is online donations only and there's no Tally card.
+  - **Received by month** and **by cause:** online donations and the other receipts, stacked (navy and marigold).
+    Months have each month's figures on hover or keyboard focus, and a table view; causes are largest first, with
+    each one's share (a receipt's "Donation type" counts under the cause of the same name).
   - **Recent donations:** the latest six, and **Top donors** of this financial year.
 - **Donations:** Paid / Pending / Failed tabs and a search box (name, Donor ID, mobile, order id, Easebuzz id or
   trust transaction number). The table has a **Donor ID** column. **Filters** opens date, cause, amount, PAN given
@@ -185,7 +201,7 @@ with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 | Payment status | `GET /donation_online/api/v1/get_donation_online/:id/` | Existing. Updated by Easebuzz's webhook + the API's scheduler (which also asks Easebuzz about payments the webhook missed). |
 | Check a payment now | `POST /payment_integration/api/v1/easebuzz_verify_payment/` | **New** (30 Nov 2026). `{donation_online_id}` → first asks Easebuzz about the donation's unsettled orders and records the answer as the webhook would (same rules as the scheduler's status check, from the moment of checkout), then answers with the same record as `get_donation_online`. Each order is asked about at most once every 4 s, at most 5 questions to Easebuzz at a time, 8 s limit; if Easebuzz is slow or down, it still answers with the record. The receipt page uses it for every check, falling back to `get_donation_online` on an API without it. |
 | Admin sign-in | `POST /donation_admin/api/v1/login/` | **New** (Dec 2026). `{username, password}` → `{token, expires_at, username}`, checked against the API's `.env` (`src/donation_admin/admin_common.js`). `WRONG_LOGIN` (401), `TOO_MANY_ATTEMPTS` (429), `ADMIN_NOT_SET_UP` (503). |
-| Admin data | `GET /donation_admin/api/v1/summary/`, `/donations/`, `/donors/`, `/donors/:donor_id/`; `POST /donations/:id/check/` | **New** (Dec 2026). All need `Authorization: Bearer <token>` (else 401 `NOT_SIGNED_IN`). Filters and shapes are described at the top of each file in `src/donation_admin/`. All read-only, except `check`, which asks Easebuzz and records the answer as the webhook would. |
+| Admin data | `GET /donation_admin/api/v1/summary/`, `/donations/`, `/donors/`, `/donors/:donor_id/`; `POST /donations/:id/check/` | **New** (Dec 2026). All need `Authorization: Bearer <token>` (else 401 `NOT_SIGNED_IN`). Filters and shapes are described at the top of each file in `src/donation_admin/`; `summary` includes the tally (`received`, `receipts`: `admin_tally.js`). All read-only, except `check`, which asks Easebuzz and records the answer as the webhook would. |
 
 The three new endpoints live in `sarvam_donation_management/src/donor/` and `src/donation_online/`; the shared rules
 (PAN at ₹1,000 or more, financial year, mobile matching, PAN hand-over) are in `src/donor/donor_by_mobile_helpers.js`.
@@ -269,7 +285,7 @@ The form needs the three new endpoints. Until the API server has them, every pay
    maintenance_job_scheduler.js                      (changed — PAN hand-over; pending payments; runs the status check)
    router/index.js                                   (changed — 1 line: the admin routes)
    router/donation_admin.js                          (new — the admin routes)
-   src/donation_admin/*.js                           (new — 7 files: sign-in and the admin pages' data)
+   src/donation_admin/*.js                           (new — 8 files: sign-in, the admin pages' data and the tally)
    ```
 
 3. **Check** `APP_BASE_DOMAIN` in the server's `appconfig/<env>/env_config.yaml` is this app's address

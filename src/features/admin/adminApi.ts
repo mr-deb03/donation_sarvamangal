@@ -102,6 +102,28 @@ export interface Summary {
     registrations_waiting: { count: number; oldest_minutes: number };
   };
   causes: string[];
+  /** Online + the old panel's receipts that aren't for an online payment (APIs from Dec 2026; absent before). */
+  received?: Money;
+  /** The old admin panel's receipts (donations table) in the period, set against the online donations. */
+  receipts?: Tally;
+}
+
+/** See sarvam_donation_management/src/donation_admin/admin_tally.js. */
+export interface Tally {
+  /**
+   * How the period's receipts were chosen: a whole financial year by the receipt sheet's FIN. YEAR (the trust's
+   * books), any other period by receipt date.
+   */
+  by: "financial_year" | "receipt_date";
+  /** Every old-panel receipt in the period. */
+  all: Money;
+  /** Of those, receipts for an online payment: not counted again. */
+  for_online: Money & { by_reference: number; by_donor_amount_date: number; duplicates: number };
+  /** The rest (cash, cheque, bank transfer…): added to the online total. */
+  other: Money;
+  by_mode: (Money & { mode: string })[];
+  by_purpose: (Money & { purpose: string })[];
+  by_month: (Money & { month: string })[];
 }
 
 export type PaymentStatus = "success" | "pending" | "failed";

@@ -34,6 +34,7 @@ export interface MockReceipt {
   amount: number;
   purpose: string;
   mode: string;
+  transactionNo?: string;
   financialYear: string;
 }
 interface Ctx {
@@ -58,6 +59,73 @@ function financialYear() {
 const titleCase = (s: string) => s.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
 const causeOf = (d: MockDonation) => d.cause?.trim() || "General Donation";
 const sum = (list: { amount: number }[]) => list.reduce((n, x) => n + x.amount, 0);
+
+/**
+ * The overview's tally, as the API's admin_tally.js works it out: a receipt is for an online payment if
+ * its transaction no. is one of the payment's references, or (not cash or cheque) it's the same donor and
+ * amount from 2 days before to 31 days after. The rest are added to the online total.
+ */
+function tally(
+  receipts: MockReceipt[],
+  paid: MockDonation[],
+  row: (d: MockDonation) => { txn_id: string | null; easebuzz_id: string | null; order_id: string | null },
+  from: string,
+  to: string,
+) {
+  const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/\s+/g, "");
+  const days = (a: string, b: string) => (Date.parse(a) - Date.parse(b)) / 86_400_000;
+  const used = new Set<number>();
+  const matched = new Map<number, "reference" | "donor_amount_date">();
+  let duplicates = 0;
+  for (const r of receipts) {
+    const o = r.transactionNo
+      ? paid.find((d) => [row(d).txn_id, row(d).easebuzz_id, row(d).order_id].some((x) => norm(x).length >= 6 && norm(x) === norm(r.transactionNo)))
+      : undefined;
+    if (!o) continue;
+    if (used.has(o.id)) duplicates++;
+    used.add(o.id);
+    matched.set(r.id, "reference");
+  }
+  for (const r of receipts) {
+    if (matched.has(r.id) || /cash|cheque|chq|\bdd\b/i.test(r.mode)) continue;
+    const o = paid
+      .filter((d) => !used.has(d.id) && d.donorId === r.donorId && Math.abs(d.amount - r.amount) < 0.5 && days(r.date, d.date) >= -2 && days(r.date, d.date) <= 31)
+      .sort((a, b) => Math.abs(days(r.date, a.date)) - Math.abs(days(r.date, b.date)))[0];
+    if (!o) continue;
+    used.add(o.id);
+    matched.set(r.id, "donor_amount_date");
+  }
+  const forOnline = receipts.filter((r) => matched.has(r.id));
+  const other = receipts.filter((r) => !matched.has(r.id));
+  const group = <K extends string>(key: K, pick: (r: MockReceipt) => string) => {
+    const map = new Map<string, { count: number; amount: number; label: string }>();
+    for (const r of other) {
+      const label = pick(r);
+      const g = map.get(label.toLowerCase()) ?? { count: 0, amount: 0, label };
+      g.count += 1;
+      g.amount += r.amount;
+      map.set(label.toLowerCase(), g);
+    }
+    return [...map.values()].map(({ label, ...g }) => ({ [key]: label, ...g }) as Record<K, string> & { count: number; amount: number });
+  };
+  return {
+    all: { count: receipts.length, amount: sum(receipts) },
+    for_online: {
+      count: forOnline.length,
+      amount: sum(forOnline),
+      by_reference: [...matched.values()].filter((m) => m === "reference").length,
+      by_donor_amount_date: [...matched.values()].filter((m) => m === "donor_amount_date").length,
+      duplicates,
+    },
+    other: { count: other.length, amount: sum(other) },
+    by_mode: group("mode", (r) => r.mode || "Not given").sort((a, b) => b.amount - a.amount),
+    by_purpose: group("purpose", (r) => r.purpose || "General Donation").sort((a, b) => b.amount - a.amount),
+    // A receipt dated outside the period counts in its first or last month.
+    by_month: group("month", (r) => (r.date.slice(0, 7) < from.slice(0, 7) ? from.slice(0, 7) : r.date.slice(0, 7) > to.slice(0, 7) ? to.slice(0, 7) : r.date.slice(0, 7))).sort((a, b) =>
+      a.month.localeCompare(b.month),
+    ),
+  };
+}
 const orderId = (d: MockDonation) => `MOCKORD${d.id}`;
 
 function page<T>(rows: T[], q: URLSearchParams) {
@@ -130,6 +198,20 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
       for (const d of inRange.filter(paid)) map.set(key(d), [...(map.get(key(d)) ?? []), d]);
       return [...map].map(([k, list]) => ({ k, count: list.length, amount: sum(list) }));
     };
+    // A whole financial year by FIN. YEAR, as the API does (admin_tally.js); any other period by receipt date.
+    const fyStart = /^(\d{4})-04-01$/.exec(from)?.[1];
+    const fyLabel = fyStart && to === `${Number(fyStart) + 1}-03-31` ? `${fyStart}-${String((Number(fyStart) + 1) % 100).padStart(2, "0")}` : null;
+    const receipts = {
+      by: fyLabel ? ("financial_year" as const) : ("receipt_date" as const),
+      ...tally(
+        ctx.receipts.filter((r) => (fyLabel ? r.financialYear === fyLabel : r.date >= from && r.date <= to)),
+        donations.filter(paid),
+        row,
+        from,
+        to,
+      ),
+    };
+    const online = byStatus("success");
     const stuck = donations.filter((d) => d.status === "pending" && Date.now() - Date.parse(d.createdAt ?? new Date().toISOString()) > 30 * 60_000);
     const waiting = ctx.waitingRegistrations();
     send(200, {
@@ -137,7 +219,9 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
       to,
       financial_year: fy,
       pan_required_from: ctx.panRequiredFrom,
-      donations: { success: byStatus("success"), pending: byStatus("pending"), failed: byStatus("failed") },
+      donations: { success: online, pending: byStatus("pending"), failed: byStatus("failed") },
+      received: { count: online.count + receipts.other.count, amount: online.amount + receipts.other.amount },
+      receipts,
       by_cause: group(causeOf).map(({ k, ...r }) => ({ cause: k, ...r })).sort((a, b) => b.amount - a.amount),
       by_month: group((d) => d.date.slice(0, 7)).map(({ k, ...r }) => ({ month: k, ...r })).sort((a, b) => a.month.localeCompare(b.month)),
       donors: {
@@ -273,7 +357,7 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
         amount: r.amount,
         purpose: r.purpose,
         mode_of_payment: r.mode,
-        transaction_no: null,
+        transaction_no: r.transactionNo ?? null,
         financial_year: r.financialYear,
         event_name: null,
       })),

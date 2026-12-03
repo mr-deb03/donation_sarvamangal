@@ -94,17 +94,24 @@ export function mockApi(): Plugin {
       const id = donationSeq++;
       const paid = status === "success";
       donations.set(id, { id, donorId, amount, cause, date, status, pan: null, mode: paid ? "upi" : undefined, easepayid: paid ? `E${1796000000000 + id}` : undefined, createdAt: `${date}T10:00:00+05:30`, ...extra });
+      return id;
     };
+    const fyLabel = financialYear().label;
     const sunita = addDonor("9700000001", "Sunita M Deshpande", null, "Flat 4, Shanti Niwas, Dadar, Mumbai City, Maharashtra, 400014", day(0, 3));
     give(sunita.donorId, day(0, 12), 500, "Health");
     give(sunita.donorId, day(3, 8), 700, "Education", "success", { mode: "nb" });
+    // The old panel's receipts (the donations table) — for the overview's tally: cash and a cheque, which
+    // are added to the online total, and two for online payments, which aren't counted again.
+    receipts.push({ id: 2, donorId: sunita.donorId, receiptNo: "R/2026/021", date: day(2, 20), amount: 2000, purpose: "Education", mode: "Cash", financialYear: fyLabel });
     const imran = addDonor("9700000002", "Imran A Shaikh", "AAAPS1234K", "12 Park Street, Kolkata, West Bengal, 700016", day(1, 2));
     give(imran.donorId, day(1, 5), 5000, "Education", "success", { pan: "AAAPS1234K" });
     give(imran.donorId, day(5, 19), 1500, "Society");
     give(imran.donorId, day(6, 2), 2500, "Spirituality", "success", { mode: "dc" });
-    receipts.push({ id: 1, donorId: imran.donorId, receiptNo: "R/2026/014", date: day(1, 9), amount: 5000, purpose: "Education", mode: "Online", financialYear: financialYear().label });
+    receipts.push({ id: 1, donorId: imran.donorId, receiptNo: "R/2026/014", date: day(1, 9), amount: 5000, purpose: "Education", mode: "Online", financialYear: fyLabel });
     const lakshmi = addDonor("9700000003", "Lakshmi R Narayanan", "BBBPN5678L", "45 Anna Salai, Chennai, Tamil Nadu, 600002", day(2, 1));
-    give(lakshmi.donorId, day(2, 14), 1500, "Health");
+    const lakshmiFirst = give(lakshmi.donorId, day(2, 14), 1500, "Health");
+    receipts.push({ id: 3, donorId: lakshmi.donorId, receiptNo: "R/2026/030", date: day(2, 16), amount: 1500, purpose: "Health", mode: "UPI", transactionNo: `E${1796000000000 + lakshmiFirst}`, financialYear: fyLabel });
+    receipts.push({ id: 4, donorId: lakshmi.donorId, receiptNo: "R/2026/031", date: day(4, 2), amount: 10000, purpose: "Health", mode: "Cheque", transactionNo: "CHQ 004512", financialYear: fyLabel });
     give(lakshmi.donorId, day(4, 21), 500, "General Donation", "failed");
     give(lakshmi.donorId, day(7, 3), 1500, "Health");
     const prakash = addDonor("9700000004", "Prakash V Patil", null, "Plot 7, Kothrud, Pune, Maharashtra, 411038", day(7, 1));
