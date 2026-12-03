@@ -1,8 +1,9 @@
 /**
  * /admin/donations — online donations: status tabs, search, more filters, paged and exportable.
- * A donation's details open in a side panel; pending ones can be checked with Easebuzz.
+ * A donation's details open in a side panel; pending ones can be checked with Easebuzz, and paid ones
+ * have the trust's receipt (receipt-pdf.ts).
  */
-import { ChevronRight, Download, HandCoins, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, Download, FileText, HandCoins, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 
@@ -13,7 +14,8 @@ import { paymentModeLabel } from "@/lib/format";
 import { causeLabel } from "@/lib/reference";
 
 import { describe, downloadCsv, indiaToday, rupees, shortDate, td, tdNum, th, useAdmin, useAdminData } from "./admin-utils";
-import { checkDonation, getDonations, SignedOutError, type DonationRow, type PaymentStatus } from "./adminApi";
+import { checkDonation, getDonations, getDonor, SignedOutError, type DonationRow, type DonorDetail, type PaymentStatus } from "./adminApi";
+import { downloadReceiptPdf, receiptNumber } from "./receipt-pdf";
 import { Avatar, Card, CopyButton, Drawer, EmptyState, FilterChips, LoadError, Loading, PageHeader, Pagination, Segmented, StatusBadge, TableWrap } from "./ui";
 
 const FILTERS = ["q", "from", "to", "status", "cause", "pan", "min", "max", "sort"] as const;
@@ -89,7 +91,7 @@ export function DonationsPage() {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-semibold text-ink">{d.donor_name || d.donor_id}</span>
                         <span className="block truncate text-sm text-ink-muted">
-                          {shortDate(d.date)} · {causeLabel(d.cause)}
+                          <span className="tabular-nums">{d.donor_id}</span> · {shortDate(d.date)} · {causeLabel(d.cause)}
                         </span>
                       </span>
                       <span className="flex flex-col items-end gap-1">
@@ -110,10 +112,10 @@ export function DonationsPage() {
                       <tr className="border-y border-line">
                         <th className={cn(th, "pl-6")}>Date</th>
                         <th className={th}>Donor</th>
+                        <th className={th}>Donor ID</th>
                         <th className={th}>Cause</th>
                         <th className={`${th} text-right`}>Amount</th>
                         <th className={th}>Status</th>
-                        <th className={th}>Payment</th>
                         <th className={cn(th, "pr-6")}>
                           <span className="sr-only">Details</span>
                         </th>
@@ -136,22 +138,21 @@ export function DonationsPage() {
                                 >
                                   {d.donor_name || d.donor_id}
                                 </Link>
-                                <span className="block text-sm whitespace-nowrap text-ink-muted">
-                                  {d.donor_id}
-                                  {d.mobile ? ` · ${d.mobile}` : ""}
-                                </span>
+                                {d.mobile ? <span className="block text-sm whitespace-nowrap text-ink-muted">{d.mobile}</span> : null}
                               </div>
                             </div>
                           </td>
+                          <td className={cn(td, "font-medium whitespace-nowrap text-ink tabular-nums")}>{d.donor_id}</td>
                           <td className={td}>{causeLabel(d.cause)}</td>
-                          <td className={cn(tdNum, "font-semibold text-ink")}>{rupees(d.amount)}</td>
+                          <td className={tdNum}>
+                            <span className="font-semibold text-ink">{rupees(d.amount)}</span>
+                            {d.mode ? <span className="block text-sm whitespace-nowrap text-ink-muted">{paymentModeLabel(d.mode)}</span> : null}
+                            {d.pan_given ? <span className="block text-sm whitespace-nowrap text-ink-muted">PAN given</span> : null}
+                          </td>
                           <td className={td}>
                             <StatusBadge status={d.status} />
                             {d.status === "pending" ? <CheckButton id={d.id} onChanged={reload} /> : null}
-                          </td>
-                          <td className={cn(td, "text-sm")}>
-                            {d.mode ? paymentModeLabel(d.mode) : <span className="text-ink-muted">—</span>}
-                            {d.pan_given ? <span className="block text-ink-muted">PAN given</span> : null}
+                            {d.status === "success" ? <ReceiptButton d={d} className="mt-2" /> : null}
                           </td>
                           <td className={cn(td, "pr-6 text-right")}>
                             <Button variant="ghost" size="sm" onClick={() => setOpen(d)} aria-label={`Details of donation ${d.id}`}>
@@ -318,8 +319,21 @@ function RefRow({ label, value }: { label: string; value: string | number | null
   );
 }
 
-/** One donation in the side panel: amount, status, donor, payment, references, and the Easebuzz check. */
-export function DonationDrawer({ d, onClose, onChanged }: { d: DonationLike | null; onClose: () => void; onChanged: () => void }) {
+/**
+ * One donation in the side panel: amount, status, its receipt (paid) or the Easebuzz check (pending), the donor,
+ * payment and references. `donor`: the donor's record when the page has it (a donor's page), for the receipt.
+ */
+export function DonationDrawer({
+  d,
+  donor,
+  onClose,
+  onChanged,
+}: {
+  d: DonationLike | null;
+  donor?: DonorDetail["donor"];
+  onClose: () => void;
+  onChanged: () => void;
+}) {
   return (
     <Drawer title={d ? `Donation no. ${d.id}` : ""} open={!!d} onClose={onClose}>
       {d ? (
@@ -335,6 +349,14 @@ export function DonationDrawer({ d, onClose, onChanged }: { d: DonationLike | nu
             <div className="mt-4 rounded-2xl bg-marigold-soft/50 p-4 ring-1 ring-marigold/40">
               <p className="text-sm text-ink-soft">Not confirmed yet. Ask Easebuzz whether it was paid — what it reports is recorded.</p>
               <CheckButton id={d.id} onChanged={onChanged} />
+            </div>
+          ) : null}
+          {d.status === "success" ? (
+            <div className="mt-4 rounded-2xl bg-success-soft/60 p-4 ring-1 ring-success/25">
+              <p className="text-sm text-ink-soft">
+                The trust's 80G receipt for this donation: no. <b className="whitespace-nowrap text-ink">{receiptNumber(d.id)}</b>, dated {shortDate(d.date)}.
+              </p>
+              <ReceiptButton d={d} donor={donor} label="Download receipt" className="mt-2" />
             </div>
           ) : null}
           {d.donor_id ? (
@@ -404,13 +426,80 @@ export function CheckButton({ id, onChanged }: { id: number; onChanged: () => vo
   }
   return (
     <div className="mt-2">
-      <Button variant="secondary" size="sm" onClick={check} loading={busy}>
+      <Button variant="secondary" size="sm" onClick={check} loading={busy} className="whitespace-nowrap">
         {busy ? null : <RefreshCw aria-hidden />}
         Check with Easebuzz
       </Button>
       {note ? (
         <p role="status" className="mt-1 max-w-64 text-sm text-ink-soft">
           {note}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * "Receipt" for a paid donation: downloads the trust's 80G receipt (receipt-pdf.ts), no. ONL-<donation no.>.
+ * Uses the donor's record if given, else fetches it (for their PAN and address). Nothing is saved.
+ */
+export function ReceiptButton({
+  d,
+  donor,
+  label = "Receipt",
+  className,
+}: {
+  d: DonationLike;
+  donor?: DonorDetail["donor"];
+  label?: string;
+  className?: string;
+}) {
+  const { signOut } = useAdmin();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function download() {
+    setBusy(true);
+    setError(null);
+    try {
+      const who = donor ?? (d.donor_id ? (await getDonor(d.donor_id)).donor : null);
+      if (!who) throw new Error("The donor's record wasn't found.");
+      await downloadReceiptPdf({
+        donationId: d.id,
+        date: d.date,
+        donorName: who.name || d.donor_name || who.donor_id,
+        donorId: who.donor_id,
+        mobile: who.mobile ?? d.mobile,
+        // The PAN given with this donation, else the one on file.
+        pan: d.pan_given || who.pan_no,
+        address: who.address,
+        amount: d.amount,
+        cause: causeLabel(d.cause),
+        mode: d.mode ? paymentModeLabel(d.mode) : "",
+        transactionNo: d.easebuzz_id || d.txn_id || d.order_id,
+      });
+    } catch (err) {
+      if (err instanceof SignedOutError) return signOut(true);
+      setError(`Couldn't make the receipt. ${describe(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className={cn("flex flex-col", className ? "items-start" : "items-end", className)}>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={download}
+        loading={busy}
+        className="whitespace-nowrap"
+        aria-label={`${label}: ${receiptNumber(d.id)} (PDF)`}
+      >
+        {busy ? null : <FileText aria-hidden />}
+        {label}
+      </Button>
+      {error ? (
+        <p role="alert" className="mt-1 max-w-56 text-sm text-crimson">
+          {error}
         </p>
       ) : null}
     </div>

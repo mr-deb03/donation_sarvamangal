@@ -128,15 +128,31 @@ the pages as tabs on phones and tablets. On phones, the tables become one card p
   - **Received by cause:** largest first, with each cause's share.
   - **Recent donations:** the latest six, and **Top donors** of this financial year.
 - **Donations:** Paid / Pending / Failed tabs and a search box (name, Donor ID, mobile, order id, Easebuzz id or
-  trust transaction number). **Filters** opens date, cause, amount, PAN given and sort; the filters in use show as
-  chips, each removable. Page through, and **Download CSV** (up to 5,000 rows). **Details** opens a side panel:
-  amount, status, the donor, payment mode and every reference, each with a copy button. A pending payment has
-  **Check with Easebuzz**: the API asks Easebuzz now (checkouts up to 30 days old) and records what it reports, as
-  the webhook would.
-- **Donors:** PAN tabs (on file, not on file, needed) and a search box (name, Donor ID, mobile, PAN or email).
-  **Filters** opens state, given online (this financial year, or never), date registered and sort. Download CSV.
+  trust transaction number). The table has a **Donor ID** column. **Filters** opens date, cause, amount, PAN given
+  and sort; the filters in use show as chips, each removable. Page through, and **Download CSV** (up to 5,000 rows).
+  **Details** opens a side panel: amount, status, the donor, payment mode and every reference, each with a copy
+  button. A paid donation has **Receipt** (below). A pending payment has **Check with Easebuzz**: the API asks
+  Easebuzz now (checkouts up to 30 days old) and records what it reports, as the webhook would.
+- **Donors:** PAN tabs (on file, not on file, needed) and a search box (name, Donor ID, mobile, PAN or email), with a
+  **Donor ID** column. **Filters** opens state, given online (this financial year, or never), date registered and
+  sort. Download CSV.
 - **A donor:** a profile with the Donor ID (copy), Call and WhatsApp; their details (no Aadhaar) and totals; and tabs
-  for every online donation and the receipts the trust issued them. Receipts are still made in the old admin panel.
+  for every online donation (each paid one with its **Receipt**) and the receipts issued in the old admin panel.
+
+**Receipts** (owner's call, 3 Dec 2026). Every paid online donation has **Receipt**: in the Donations table, in its
+side panel and on the donor's page. It downloads the trust's 80G donation receipt as a PDF
+(`src/features/admin/receipt-pdf.ts`), in the old panel's layout (`sarvam_donation_management/public/pdf_file.js`):
+A5 landscape; the donor's name, Donor ID, mobile, PAN (the one given with the donation, else the one on file) and
+address; receipt no., date, amount in figures and words, donation type, mode and transaction no. (Easebuzz id); and
+the old receipts' 80G notes, word for word.
+
+- **Receipt no. is `ONL-<donation no.>`**, a series of its own, so it never clashes with the old panel's numbers.
+  The receipt date is the donation's date, so the same donation always gives the same receipt.
+- It's drawn in the browser from what the admin already reads: nothing is written to the database, and no API change
+  was needed.
+- **One receipt per donation:** if staff also make a receipt in the old panel for an online payment, the donor has
+  two. On the donor's page, a donation whose payment reference matches an old-panel receipt's transaction no. says
+  "Also receipted in the old panel: no. …".
 
 Everything is read-only apart from Check with Easebuzz.
 

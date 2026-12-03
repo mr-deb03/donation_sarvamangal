@@ -32,8 +32,8 @@ const SUCCESS: RGB = [15, 122, 74];
 const LINE: RGB = [227, 232, 241];
 const PAPER_2: RGB = [243, 246, 251];
 
-/** The logo, scaled down for print (20 mm ≈ 160 px at 200 dpi) so the PDF stays small. */
-function logoDataUrl(src: string, px = 160): Promise<string> {
+/** The logo, scaled down for print (20 mm ≈ 160 px at 200 dpi) so the PDF stays small. Also used by the admin's receipts. */
+export function logoDataUrl(src: string, px = 160): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {

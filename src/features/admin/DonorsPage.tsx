@@ -105,6 +105,7 @@ export function DonorsPage() {
                     <thead className="bg-paper-2/70">
                       <tr className="border-y border-line">
                         <th className={cn(th, "pl-6")}>Donor</th>
+                        <th className={th}>Donor ID</th>
                         <th className={th}>Mobile</th>
                         <th className={th}>PAN</th>
                         <th className={th}>Place</th>
@@ -127,10 +128,10 @@ export function DonorsPage() {
                                 >
                                   {d.name || d.donor_id}
                                 </Link>
-                                <span className="block text-sm text-ink-muted">{d.donor_id}</span>
                               </div>
                             </div>
                           </td>
+                          <td className={cn(td, "font-medium whitespace-nowrap text-ink tabular-nums")}>{d.donor_id}</td>
                           <td className={cn(td, "whitespace-nowrap")}>{d.mobile || "—"}</td>
                           <td className={cn(td, "whitespace-nowrap")}>
                             {d.pan_no ? <span className="tabular-nums">{d.pan_no}</span> : d.pan_needed ? <PanNeeded /> : <span className="text-ink-muted">—</span>}

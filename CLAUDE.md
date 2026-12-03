@@ -30,6 +30,10 @@
   (`DONATION_ADMIN_USERNAME` / `_PASSWORD` / `_TOKEN_SECRET`) — never in this app's `.env`, which Vite bakes into the
   public JavaScript. Every `/donation_admin/` endpoint but login checks the token (`requireAdmin`). Keep it read-only
   apart from "Check with Easebuzz", never return Aadhaar, and keep `features/admin/` lazy-loaded.
+  Every paid online donation has the trust's 80G receipt (`features/admin/receipt-pdf.ts`, the old panel's layout and
+  80G notes), numbered `ONL-<donation_online.id>` and drawn in the browser, so nothing is stored (owner's call,
+  3 Dec 2026). Don't change the number format or the 80G wording without the owner: receipts already given out
+  carry them.
 - Copy: plain, sentence case, Indian English. Never invent numbers or claims about the trust.
   Donations are for Indian citizens living in India only — say so wherever someone is about to pay.
 - Tokens only (`bg-ink`, `text-crimson`…), no raw hex in components. Touch targets ≥ 44px. Respect reduced motion.

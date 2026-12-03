@@ -1,4 +1,7 @@
-/** /admin/donors/:donorId — one donor: profile, totals, online donations and the receipts the trust issued. */
+/**
+ * /admin/donors/:donorId — one donor: profile, totals, online donations (each paid one with the trust's receipt,
+ * receipt-pdf.ts) and the receipts issued in the old admin panel.
+ */
 import { ArrowLeft, ChevronRight, HandCoins, Mail, MessageCircle, Phone, ReceiptText, Wallet } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
@@ -11,7 +14,7 @@ import { causeLabel } from "@/lib/reference";
 
 import { financialYearOf, mobileDigits, rupees, shortDate, td, tdNum, th, useAdminData } from "./admin-utils";
 import { getDonor, type DonorDetail } from "./adminApi";
-import { DonationDrawer, type DonationLike } from "./DonationsPage";
+import { DonationDrawer, ReceiptButton, type DonationLike } from "./DonationsPage";
 import { Avatar, Card, CopyButton, EmptyState, LoadError, Loading, StatTile, StatusBadge, TableWrap } from "./ui";
 
 const action = "inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[0.95rem] font-semibold ring-1 ring-ink/15 ring-inset text-ink hover:bg-paper-2";
@@ -68,7 +71,7 @@ export function DonorPage() {
                 {(
                   [
                     ["donations", `Online donations (${data.donations.length})`],
-                    ["receipts", `Receipts (${data.receipts.length})`],
+                    ["receipts", `Old panel receipts (${data.receipts.length})`],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -100,33 +103,39 @@ export function DonorPage() {
                             <th className={th}>Cause</th>
                             <th className={`${th} text-right`}>Amount</th>
                             <th className={th}>Status</th>
-                            <th className={th}>Payment</th>
                             <th className={cn(th, "pr-6")}>
                               <span className="sr-only">Details</span>
                             </th>
                           </tr>
                         </thead>
                         <tbody>
-                          {data.donations.map((d) => (
-                            <tr key={d.id} className="border-b border-line/70 transition-colors last:border-0 hover:bg-paper-2/60">
-                              <td className={cn(td, "pl-6 whitespace-nowrap")}>
-                                {shortDate(d.date)}
-                                <span className="block text-sm text-ink-muted tabular-nums">No. {d.id}</span>
-                              </td>
-                              <td className={td}>{causeLabel(d.cause)}</td>
-                              <td className={cn(tdNum, "font-semibold text-ink")}>{rupees(d.amount)}</td>
-                              <td className={td}>
-                                <StatusBadge status={d.status} />
-                              </td>
-                              <td className={cn(td, "text-sm")}>{d.mode ? paymentModeLabel(d.mode) : <span className="text-ink-muted">—</span>}</td>
-                              <td className={cn(td, "pr-6 text-right")}>
-                                <Button variant="ghost" size="sm" onClick={() => setOpen(d)} aria-label={`Details of donation ${d.id}`}>
-                                  Details
-                                  <ChevronRight aria-hidden />
-                                </Button>
-                              </td>
-                            </tr>
-                          ))}
+                          {data.donations.map((d) => {
+                            const old = oldPanelReceipt(d, data.receipts);
+                            return (
+                              <tr key={d.id} className="border-b border-line/70 transition-colors last:border-0 hover:bg-paper-2/60">
+                                <td className={cn(td, "pl-6 whitespace-nowrap")}>
+                                  {shortDate(d.date)}
+                                  <span className="block text-sm text-ink-muted tabular-nums">No. {d.id}</span>
+                                </td>
+                                <td className={td}>{causeLabel(d.cause)}</td>
+                                <td className={tdNum}>
+                                  <span className="font-semibold text-ink">{rupees(d.amount)}</span>
+                                  {d.mode ? <span className="block text-sm whitespace-nowrap text-ink-muted">{paymentModeLabel(d.mode)}</span> : null}
+                                </td>
+                                <td className={td}>
+                                  <StatusBadge status={d.status} />
+                                  {d.status === "success" ? <ReceiptButton d={d} donor={data.donor} className="mt-2" /> : null}
+                                  {old ? <p className="mt-1 max-w-48 text-sm text-ink-muted">Also receipted in the old panel: no. {old.receipt_no}</p> : null}
+                                </td>
+                                <td className={cn(td, "pr-6 text-right")}>
+                                  <Button variant="ghost" size="sm" onClick={() => setOpen(d)} aria-label={`Details of donation ${d.id}`}>
+                                    Details
+                                    <ChevronRight aria-hidden />
+                                  </Button>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </TableWrap>
@@ -165,8 +174,8 @@ export function DonorPage() {
                     </table>
                   </TableWrap>
                 ) : (
-                  <EmptyState icon={ReceiptText} title="No receipts issued yet">
-                    Receipts are made in the trust's admin panel.
+                  <EmptyState icon={ReceiptText} title="No receipts from the old panel">
+                    Receipts for online donations are in the Online donations tab: Receipt, next to each paid one.
                   </EmptyState>
                 )}
               </div>
@@ -177,11 +186,22 @@ export function DonorPage() {
 
       <DonationDrawer
         d={open ? { ...open, ...data?.donations.find((x) => x.id === open.id) } : null}
+        donor={data?.donor}
         onClose={() => setOpen(null)}
         onChanged={reload}
       />
     </>
   );
+}
+
+/**
+ * A receipt the old admin panel issued for this online payment, if its transaction no. is one of the payment's
+ * references — so staff can see the donor already has one before giving them a second (ONL-) receipt.
+ */
+function oldPanelReceipt(d: DonorDetail["donations"][number], receipts: DonorDetail["receipts"]) {
+  const refs = [d.easebuzz_id, d.txn_id, d.order_id].filter((x): x is string => !!x).map((x) => x.trim().toLowerCase());
+  if (!refs.length) return null;
+  return receipts.find((r) => r.receipt_no && r.transaction_no && refs.includes(r.transaction_no.trim().toLowerCase())) ?? null;
 }
 
 function Profile({ data }: { data: DonorDetail }) {
