@@ -126,7 +126,7 @@ the pages as tabs on phones and tablets. On phones, the tables become one card p
     the change against the same dates a year earlier.
   - **Received** is online donations plus the old admin panel's receipts (the `donations` table, from the trust's
     receipt sheet) that aren't for an online payment, so no payment is counted twice (Dec 2026). The **Tally** card
-    shows how it adds up: online donations paid (by payment date), receipts in the old panel (by receipt date), less
+    shows how it adds up: online donations paid, receipts in the old panel (which ones: below), less
     the receipts for online payments, equals total received; and the other receipts by mode of payment (cash,
     cheque…). The API matches a receipt to an online payment (`src/donation_admin/admin_tally.js`):
     - by its transaction no. (the sheet's TRN. NO/CHQ. NO.) being the payment's Easebuzz id, bank reference, order
@@ -137,8 +137,13 @@ the pages as tabs on phones and tablets. On phones, the tables become one card p
     Which receipts are in the period: for a whole financial year (the two presets), those whose **FIN. YEAR** (the
     sheet's column, `donations.financial_year`) is that year, as the trust's books count them. For 2025–26 that's
     ₹50,08,477 in 796 receipts; by receipt date it would be ₹50,07,510 in 794 (checked with the owner, 3 Dec 2026).
-    For any other period, by receipt date. In the month chart a receipt dated outside the year counts in its first or
-    last month. With an API from before this, Received is online donations only and there's no Tally card.
+    For any other period, by receipt date.
+    Which online donations are in the period: for a whole financial year, those whose receipt's FIN. YEAR is that
+    year, and those not receipted yet that were paid in it — the trust counts a donation in the year it's receipted
+    (decided with the owner, 3 Dec 2026: four payments of 31 March 2026, ₹17,000, belong to FY 2026-27). Each
+    payment counts in one year only, and the Tally notes any that moved. For any other period, by payment date.
+    In the month chart a receipt or payment dated outside the year counts in its first or last month. With an API
+    from before this, Received is online donations only and there's no Tally card.
   - **Received by month** and **by cause:** online donations and the other receipts, stacked (navy and marigold).
     Months have each month's figures on hover or keyboard focus, and a table view; causes are largest first, with
     each one's share (a receipt's "Donation type" counts under the cause of the same name).

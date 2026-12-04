@@ -124,6 +124,12 @@ export interface Tally {
   by_mode: (Money & { mode: string })[];
   by_purpose: (Money & { purpose: string })[];
   by_month: (Money & { month: string })[];
+  /**
+   * The period's paid online donations. A whole financial year: those receipted in it (FIN. YEAR) and those not
+   * receipted yet that were paid in it, so a payment counts in one year only; any other period: those paid in it.
+   * With the payments that moved year by their receipt. Absent from APIs before this rule (3 Dec 2026).
+   */
+  online?: Money & { paid_in_other_years: Money; receipted_in_other_years: Money };
 }
 
 export type PaymentStatus = "success" | "pending" | "failed";

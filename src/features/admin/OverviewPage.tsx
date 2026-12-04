@@ -28,7 +28,7 @@ import { cn } from "@/lib/cn";
 import { causeLabel } from "@/lib/reference";
 
 import { financialYearOf, indiaToday, pctChange, rupees, shiftYears, shortDate, useAdminData } from "./admin-utils";
-import { getDonations, getDonors, getSummary, type Money, type Summary } from "./adminApi";
+import { getDonations, getDonors, getSummary, type Money, type Summary, type Tally } from "./adminApi";
 import { Avatar, Card, EmptyState, LoadError, Loading, PageHeader, StatTile, StatusBadge } from "./ui";
 
 /* ------------------------------------------------------------------ period */
@@ -150,7 +150,7 @@ export function OverviewPage() {
               value={rupees(receivedOf(data).amount)}
               note={
                 data.receipts
-                  ? `${rupees(data.donations.success.amount)} online · ${rupees(data.receipts.other.amount)} other receipts`
+                  ? `${rupees(onlineOf(data).amount)} online · ${rupees(data.receipts.other.amount)} other receipts`
                   : count(data.donations.success.count, "donation")
               }
               delta={prev ? { pct: pctChange(receivedOf(data).amount, receivedOf(prev).amount), against } : null}
@@ -269,6 +269,22 @@ export function OverviewPage() {
 /** The period's total received: online + other receipts, or online only from an older API. */
 const receivedOf = (s: Summary): Money => s.received ?? s.donations.success;
 
+/** The period's online donations as the tally counts them (a whole financial year: by receipt year). */
+const onlineOf = (s: Summary): Money => s.receipts?.online ?? s.donations.success;
+
+/** Under "Online donations, paid": which payments count, and any that moved year by their receipt. */
+function onlineNote(t: Tally) {
+  if (t.by !== "financial_year" || !t.online) return "Easebuzz, by payment date";
+  const { paid_in_other_years: came, receipted_in_other_years: went } = t.online;
+  return [
+    "Easebuzz, in the financial year of the receipt; by payment date until receipted.",
+    came.count ? `Includes ${rupees(came.amount)} (${count(came.count, "payment")}) paid in another year.` : "",
+    went.count ? `Not counted here: ${rupees(went.amount)} (${count(went.count, "payment")}) paid this year, receipted in another.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** The chart colours: online donations, and the old panel's receipts that are added to them. */
 const ONLINE = "bg-ink";
 const RECEIPTS = "bg-marigold";
@@ -299,7 +315,7 @@ function Legend({ className }: { className?: string }) {
 function TallyCard({ s }: { s: Summary }) {
   const t = s.receipts;
   if (!t) return null;
-  const online = s.donations.success;
+  const online = onlineOf(s);
   const how = [
     t.for_online.by_reference ? `${count(t.for_online.by_reference, "receipt")} by transaction no.` : "",
     t.for_online.by_donor_amount_date ? `${t.for_online.by_donor_amount_date} by donor, amount and date (within a month)` : "",
@@ -320,7 +336,7 @@ function TallyCard({ s }: { s: Summary }) {
             </tr>
           </thead>
           <tbody>
-            <TallyRow label="Online donations, paid" note="Easebuzz, by payment date" money={online} swatch={ONLINE} />
+            <TallyRow label="Online donations, paid" note={onlineNote(t)} money={online} swatch={ONLINE} />
             <TallyRow
               label="Receipts in the old admin panel"
               note={t.by === "financial_year" ? "By financial year (FIN. YEAR in the receipt sheet)" : "By receipt date"}
