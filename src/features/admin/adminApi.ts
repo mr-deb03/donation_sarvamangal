@@ -87,6 +87,12 @@ export interface Money {
   amount: number;
 }
 
+/** Money with the first and last payment date of the payments in it (null when there are none). */
+export interface DatedMoney extends Money {
+  first_date: string | null;
+  last_date: string | null;
+}
+
 export interface Summary {
   from: string;
   to: string;
@@ -125,11 +131,23 @@ export interface Tally {
   by_purpose: (Money & { purpose: string })[];
   by_month: (Money & { month: string })[];
   /**
-   * The period's paid online donations. A whole financial year: those receipted in it (FIN. YEAR) and those not
-   * receipted yet that were paid in it, so a payment counts in one year only; any other period: those paid in it.
-   * With the payments that moved year by their receipt. Absent from APIs before this rule (3 Dec 2026).
+   * The period's paid online donations. A whole financial year: those receipted in it (FIN. YEAR), and those not
+   * receipted yet that were paid in it — or, once that year has ended, in the current year. So a finished year
+   * matches its receipts and a payment counts in one year only. Any other period: those paid in it. With the
+   * payments counted in another year than paid. Absent from APIs before this rule (Dec 2026).
    */
-  online?: Money & { paid_in_other_years: Money; receipted_in_other_years: Money };
+  online?: Money & {
+    /** Paid in the period (by payment date). paid − the two "not counted here" + the two "counted here" = counted. */
+    paid: Money;
+    /** Counted here: receipted in this year, paid in another. */
+    paid_in_other_years: DatedMoney;
+    /** Counted here (the current year): paid in an ended year, not receipted yet. */
+    not_receipted_from_earlier_years: DatedMoney;
+    /** Not counted here: paid in this year, receipted in another. */
+    receipted_in_other_years: DatedMoney;
+    /** Not counted here (an ended year): paid in it, not receipted yet, so counted in the current year. */
+    not_receipted_moved_to_current_year: DatedMoney;
+  };
 }
 
 export type PaymentStatus = "success" | "pending" | "failed";

@@ -28,7 +28,7 @@ import { cn } from "@/lib/cn";
 import { causeLabel } from "@/lib/reference";
 
 import { financialYearOf, indiaToday, pctChange, rupees, shiftYears, shortDate, useAdminData } from "./admin-utils";
-import { getDonations, getDonors, getSummary, type Money, type Summary, type Tally } from "./adminApi";
+import { getDonations, getDonors, getSummary, type DatedMoney, type Money, type Summary, type Tally } from "./adminApi";
 import { Avatar, Card, EmptyState, LoadError, Loading, PageHeader, StatTile, StatusBadge } from "./ui";
 
 /* ------------------------------------------------------------------ period */
@@ -272,17 +272,63 @@ const receivedOf = (s: Summary): Money => s.received ?? s.donations.success;
 /** The period's online donations as the tally counts them (a whole financial year: by receipt year). */
 const onlineOf = (s: Summary): Money => s.receipts?.online ?? s.donations.success;
 
-/** Under "Online donations, paid": which payments count, and any that moved year by their receipt. */
-function onlineNote(t: Tally) {
-  if (t.by !== "financial_year" || !t.online) return "Easebuzz, by payment date";
-  const { paid_in_other_years: came, receipted_in_other_years: went } = t.online;
-  return [
-    "Easebuzz, in the financial year of the receipt; by payment date until receipted.",
-    came.count ? `Includes ${rupees(came.amount)} (${count(came.count, "payment")}) paid in another year.` : "",
-    went.count ? `Not counted here: ${rupees(went.amount)} (${count(went.count, "payment")}) paid this year, receipted in another.` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+const plus = (a: Money, b: Money): Money => ({ count: a.count + b.count, amount: a.amount + b.amount });
+const payments = (m: Money) => count(m.count, "payment");
+/** "on 31 Mar 2026", or "from 2 Mar 2026 to 31 Mar 2026". */
+const paidWhen = (m: DatedMoney) =>
+  m.first_date === m.last_date ? `on ${shortDate(m.first_date)}` : `from ${shortDate(m.first_date)} to ${shortDate(m.last_date)}`;
+const fyStartYear = (date: string) => Number(financialYearOf(date).start.slice(0, 4));
+
+/**
+ * For a whole financial year, the online donations counted in another year than the one they were paid in
+ * (admin_tally.js: a donation counts in its receipt's FIN. YEAR; not receipted yet, in the year paid, or the
+ * current year once that one has ended): "less" those paid in this year but counted in a later one, "add" those
+ * paid earlier but counted in this one. Each null when there are none.
+ */
+function movedBetweenYears(s: Summary, t: Tally) {
+  const o = t.online;
+  if (t.by !== "financial_year" || !o) return { less: null, add: null };
+  const year = fyStartYear(s.from);
+  const current = fyStartYear(s.financial_year.start);
+  const currentName = `FY ${financialYearOf(s.financial_year.start).label}`;
+
+  const notReceipted = o.not_receipted_moved_to_current_year;
+  const receiptedLater = o.receipted_in_other_years;
+  const lessMoney = plus(notReceipted, receiptedLater);
+  const toNextOnly = !receiptedLater.count && current === year + 1;
+  const less = lessMoney.count
+    ? {
+        label: toNextOnly ? "Less: counted in the next financial year" : "Less: counted in a later financial year",
+        note: [
+          notReceipted.count
+            ? `${payments(notReceipted)} made ${paidWhen(notReceipted)}, not receipted yet, ${notReceipted.count === 1 ? "is" : "are"} counted in ${toNextOnly ? `the next financial year (${currentName})` : currentName}.`
+            : "",
+          receiptedLater.count ? `${payments(receiptedLater)} made ${paidWhen(receiptedLater)} ${receiptedLater.count === 1 ? "was" : "were"} receipted in a later financial year.` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        money: lessMoney,
+      }
+    : null;
+
+  const fromEarlier = o.not_receipted_from_earlier_years;
+  const receiptedHere = o.paid_in_other_years;
+  const addMoney = plus(fromEarlier, receiptedHere);
+  const dates = [fromEarlier, receiptedHere].flatMap((m) => (m.count ? [m.first_date, m.last_date] : [])).filter((d): d is string => !!d);
+  const fromPreviousOnly = dates.length > 0 && dates.every((d) => fyStartYear(d) === year - 1);
+  const add = addMoney.count
+    ? {
+        label: fromPreviousOnly ? "Add: from the previous financial year" : "Add: paid in another financial year",
+        note: [
+          fromEarlier.count ? `${payments(fromEarlier)} made ${paidWhen(fromEarlier)}, not receipted yet, counted in this financial year.` : "",
+          receiptedHere.count ? `${payments(receiptedHere)} made ${paidWhen(receiptedHere)}, receipted in this financial year.` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        money: addMoney,
+      }
+    : null;
+  return { less, add };
 }
 
 /** The chart colours: online donations, and the old panel's receipts that are added to them. */
@@ -309,13 +355,16 @@ function Legend({ className }: { className?: string }) {
 }
 
 /**
- * How "Received" adds up: online donations, plus the old panel's receipts, less those for an online payment
- * (matched by the API — admin_tally.js), so no payment is counted twice.
+ * How "Received" adds up: online donations paid in the period, plus the old panel's receipts, less those for an
+ * online payment (matched by the API — admin_tally.js), so no payment is counted twice; and, for a whole financial
+ * year, less payments counted in a later year and add those from an earlier one.
  */
 function TallyCard({ s }: { s: Summary }) {
   const t = s.receipts;
   if (!t) return null;
-  const online = onlineOf(s);
+  // Paid in the period, by payment date; then the moves between years (for a whole financial year).
+  const paid = t.online?.paid ?? onlineOf(s);
+  const { less, add } = movedBetweenYears(s, t);
   const how = [
     t.for_online.by_reference ? `${count(t.for_online.by_reference, "receipt")} by transaction no.` : "",
     t.for_online.by_donor_amount_date ? `${t.for_online.by_donor_amount_date} by donor, amount and date (within a month)` : "",
@@ -336,7 +385,7 @@ function TallyCard({ s }: { s: Summary }) {
             </tr>
           </thead>
           <tbody>
-            <TallyRow label="Online donations, paid" note={onlineNote(t)} money={online} swatch={ONLINE} />
+            <TallyRow label="Online donations, paid" note="Easebuzz, by payment date" money={paid} swatch={ONLINE} />
             <TallyRow
               label="Receipts in the old admin panel"
               note={t.by === "financial_year" ? "By financial year (FIN. YEAR in the receipt sheet)" : "By receipt date"}
@@ -352,6 +401,8 @@ function TallyCard({ s }: { s: Summary }) {
               money={t.for_online}
               minus
             />
+            {less ? <TallyRow label={less.label} note={less.note} money={less.money} minus /> : null}
+            {add ? <TallyRow label={add.label} note={add.note} money={add.money} plus /> : null}
             <TallyRow label="Total received" money={receivedOf(s)} total />
           </tbody>
         </table>
@@ -387,7 +438,23 @@ function TallyCard({ s }: { s: Summary }) {
   );
 }
 
-function TallyRow({ label, note, money, swatch, minus, total }: { label: string; note?: string; money: Money; swatch?: string; minus?: boolean; total?: boolean }) {
+function TallyRow({
+  label,
+  note,
+  money,
+  swatch,
+  minus,
+  plus: add,
+  total,
+}: {
+  label: string;
+  note?: string;
+  money: Money;
+  swatch?: string;
+  minus?: boolean;
+  plus?: boolean;
+  total?: boolean;
+}) {
   return (
     <tr className={cn("align-top", total ? "border-t-2 border-ink" : "border-b border-line")}>
       <th scope="row" className={cn("py-2.5 pr-3 text-left", total ? "text-lg font-semibold text-ink" : "font-medium text-ink")}>
@@ -399,7 +466,7 @@ function TallyRow({ label, note, money, swatch, minus, total }: { label: string;
       </th>
       <td className="py-2.5 pr-3 text-right whitespace-nowrap text-ink-muted tabular-nums">{money.count.toLocaleString("en-IN")}</td>
       <td className={cn("py-2.5 text-right whitespace-nowrap tabular-nums", total ? "text-lg font-semibold text-ink" : "font-semibold text-ink")}>
-        {minus && money.amount ? "−" : ""}
+        {minus && money.amount ? "−" : add && money.amount ? "+" : ""}
         {rupees(money.amount)}
       </td>
     </tr>

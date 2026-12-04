@@ -139,9 +139,13 @@ the pages as tabs on phones and tablets. On phones, the tables become one card p
     ₹50,08,477 in 796 receipts; by receipt date it would be ₹50,07,510 in 794 (checked with the owner, 3 Dec 2026).
     For any other period, by receipt date.
     Which online donations are in the period: for a whole financial year, those whose receipt's FIN. YEAR is that
-    year, and those not receipted yet that were paid in it — the trust counts a donation in the year it's receipted
-    (decided with the owner, 3 Dec 2026: four payments of 31 March 2026, ₹17,000, belong to FY 2026-27). Each
-    payment counts in one year only, and the Tally notes any that moved. For any other period, by payment date.
+    year, and those not receipted yet that were paid in it — or, once that year has ended, in the current year,
+    where they'll be receipted. So a finished year shows exactly its receipts (FY 2025-26: ₹50,08,477), and the
+    trust counts a donation in the year it's receipted (decided with the owner, 3–4 Dec 2026: four unreceipted
+    payments of 31 March 2026, ₹17,000, belong to FY 2026-27). Each payment counts in one year only. The Tally's
+    first line is online donations by payment date; payments counted in another year show as one more line —
+    "Less: counted in the next financial year" in the year paid, "Add: from the previous financial year" in the year
+    counted. For any other period, by payment date.
     In the month chart a receipt or payment dated outside the year counts in its first or last month. With an API
     from before this, Received is online donations only and there's no Tally card.
   - **Received by month** and **by cause:** online donations and the other receipts, stacked (navy and marigold).
