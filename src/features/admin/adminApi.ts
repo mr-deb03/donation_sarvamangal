@@ -136,17 +136,18 @@ export interface Tally {
    * matches its receipts and a payment counts in one year only. Any other period: those paid in it. With the
    * payments counted in another year than paid. Absent from APIs before this rule (Dec 2026).
    */
+  /** Each part below is absent from an API older than it (or still running old code just after a deploy). */
   online?: Money & {
     /** Paid in the period (by payment date). paid − the two "not counted here" + the two "counted here" = counted. */
-    paid: Money;
+    paid?: Money;
     /** Counted here: receipted in this year, paid in another. */
-    paid_in_other_years: DatedMoney;
+    paid_in_other_years?: DatedMoney;
     /** Counted here (the current year): paid in an ended year, not receipted yet. */
-    not_receipted_from_earlier_years: DatedMoney;
+    not_receipted_from_earlier_years?: DatedMoney;
     /** Not counted here: paid in this year, receipted in another. */
-    receipted_in_other_years: DatedMoney;
+    receipted_in_other_years?: DatedMoney;
     /** Not counted here (an ended year): paid in it, not receipted yet, so counted in the current year. */
-    not_receipted_moved_to_current_year: DatedMoney;
+    not_receipted_moved_to_current_year?: DatedMoney;
   };
 }
 

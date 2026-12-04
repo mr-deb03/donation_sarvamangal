@@ -291,9 +291,11 @@ function movedBetweenYears(s: Summary, t: Tally) {
   const year = fyStartYear(s.from);
   const current = fyStartYear(s.financial_year.start);
   const currentName = `FY ${financialYearOf(s.financial_year.start).label}`;
+  // An API from before a field was added (or still running old code after a deploy) leaves it out: none.
+  const none: DatedMoney = { count: 0, amount: 0, first_date: null, last_date: null };
 
-  const notReceipted = o.not_receipted_moved_to_current_year;
-  const receiptedLater = o.receipted_in_other_years;
+  const notReceipted = o.not_receipted_moved_to_current_year ?? none;
+  const receiptedLater = o.receipted_in_other_years ?? none;
   const lessMoney = plus(notReceipted, receiptedLater);
   const toNextOnly = !receiptedLater.count && current === year + 1;
   const less = lessMoney.count
@@ -311,8 +313,8 @@ function movedBetweenYears(s: Summary, t: Tally) {
       }
     : null;
 
-  const fromEarlier = o.not_receipted_from_earlier_years;
-  const receiptedHere = o.paid_in_other_years;
+  const fromEarlier = o.not_receipted_from_earlier_years ?? none;
+  const receiptedHere = o.paid_in_other_years ?? none;
   const addMoney = plus(fromEarlier, receiptedHere);
   const dates = [fromEarlier, receiptedHere].flatMap((m) => (m.count ? [m.first_date, m.last_date] : [])).filter((d): d is string => !!d);
   const fromPreviousOnly = dates.length > 0 && dates.every((d) => fyStartYear(d) === year - 1);
