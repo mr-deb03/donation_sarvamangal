@@ -1,4 +1,9 @@
-/** /admin/donors — donors with their online totals: PAN tabs, search, more filters, paged and exportable. */
+/**
+ * /admin/donors — donors with their totals in this app: PAN and type tabs, search, more filters, paged and
+ * exportable. Type is by the PAN's 4th letter (owner's call, 4 Dec 2026): P is an individual — a proprietor
+ * too, whose proprietorship uses their PAN — C, F, T, H… are non-individuals; no PAN is "PAN to check". One
+ * mobile can have several Donor IDs (a person and their firm, a family): "N Donor IDs" lists them.
+ */
 import { ChevronRight, Download, Search, SlidersHorizontal, UsersRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -6,18 +11,21 @@ import { Link, useSearchParams } from "react-router";
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
+import { panType, PAN_GROUP_LABEL, type PanGroup } from "@/lib/pan";
 import { INDIAN_STATES, PAN_REQUIRED_FROM } from "@/lib/reference";
 
 import { describe, downloadCsv, financialYearOf, indiaToday, placeOf, rupees, shortDate, td, tdNum, th, useAdmin, useAdminData } from "./admin-utils";
-import { getDonors, SignedOutError } from "./adminApi";
-import { Avatar, Card, EmptyState, FilterChips, LoadError, Loading, PageHeader, Pagination, Segmented, TableWrap } from "./ui";
+import { getDonors, SignedOutError, type DonorRow, type DonorsPage as DonorsData } from "./adminApi";
+import { Avatar, Card, EmptyState, FilterChips, LoadError, Loading, PageHeader, Pagination, PanTypeBadge, Segmented, TableWrap } from "./ui";
 
-const FILTERS = ["q", "pan", "state", "gave", "from", "to", "sort"] as const;
+const FILTERS = ["q", "pan", "type", "state", "gave", "from", "to", "sort"] as const;
 type Filters = Record<(typeof FILTERS)[number], string>;
 const MORE = ["state", "gave", "from", "to", "sort"] as const;
 
 const field = "flex flex-col gap-1 text-sm font-semibold text-ink";
 const control = "min-h-11 w-full rounded-xl border border-ink/20 bg-white px-3 font-normal text-ink";
+const typeOf = (d: DonorRow) => d.pan_type ?? panType(d.pan_no);
+
 const SORTS: Record<string, string> = {
   name: "Name",
   fy_total_desc: "Most given this year",
@@ -59,11 +67,11 @@ export function DonorsPage() {
     <>
       <PageHeader
         title="Donors"
-        description={`Everyone with a Donor ID, with what they've given online (${fy.label} is this financial year).`}
+        description={`Everyone with a Donor ID, with what they've given through this app (${fy.label} is this financial year).`}
         actions={data ? <ExportButton filters={filters} total={data.total} /> : null}
       />
 
-      <Toolbar key={key} filters={filters} onApply={(f) => setQuery({ ...f, page: 1 })} />
+      <Toolbar key={key} filters={filters} types={data?.types} onApply={(f) => setQuery({ ...f, page: 1 })} />
       <FilterChips chips={chips} onClearAll={clearAll} />
 
       {error ? <LoadError error={error} onRetry={reload} /> : null}
@@ -84,9 +92,12 @@ export function DonorsPage() {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-semibold text-ink">{d.name || d.donor_id}</span>
                         <span className="block truncate text-sm text-ink-muted">
-                          {d.donor_id}
+                          {d.donor_id} · {typeOf(d).label}
                           {d.address ? ` · ${placeOf(d.address)}` : ""}
                         </span>
+                        {(d.accounts_on_mobile ?? 1) > 1 ? (
+                          <span className="block text-sm text-ink-muted">{d.accounts_on_mobile} Donor IDs on this mobile</span>
+                        ) : null}
                       </span>
                       <span className="flex flex-col items-end gap-1">
                         <span className="font-semibold text-ink tabular-nums">{d.fy_total ? rupees(d.fy_total) : "—"}</span>
@@ -108,10 +119,11 @@ export function DonorsPage() {
                         <th className={th}>Donor ID</th>
                         <th className={th}>Mobile</th>
                         <th className={th}>PAN</th>
+                        <th className={th}>Type</th>
                         <th className={th}>Place</th>
                         <th className={th}>Registered</th>
                         <th className={`${th} text-right`}>This year</th>
-                        <th className={`${th} text-right`}>All online</th>
+                        <th className={`${th} text-right`}>In all</th>
                         <th className={cn(th, "pr-6")}>Last gift</th>
                       </tr>
                     </thead>
@@ -132,9 +144,24 @@ export function DonorsPage() {
                             </div>
                           </td>
                           <td className={cn(td, "font-medium whitespace-nowrap text-ink tabular-nums")}>{d.donor_id}</td>
-                          <td className={cn(td, "whitespace-nowrap")}>{d.mobile || "—"}</td>
+                          <td className={cn(td, "whitespace-nowrap")}>
+                            {d.mobile || "—"}
+                            {d.mobile && (d.accounts_on_mobile ?? 1) > 1 ? (
+                              <button
+                                type="button"
+                                onClick={() => setQuery({ ...Object.fromEntries(FILTERS.map((k) => [k, ""])), q: d.mobile ?? "", page: 1 })}
+                                className="-my-2 block min-h-11 text-sm text-ink-muted underline-offset-4 hover:text-ink hover:underline"
+                                title="List every Donor ID with this mobile"
+                              >
+                                {d.accounts_on_mobile} Donor IDs
+                              </button>
+                            ) : null}
+                          </td>
                           <td className={cn(td, "whitespace-nowrap")}>
                             {d.pan_no ? <span className="tabular-nums">{d.pan_no}</span> : d.pan_needed ? <PanNeeded /> : <span className="text-ink-muted">—</span>}
+                          </td>
+                          <td className={td}>
+                            <PanTypeBadge type={typeOf(d)} />
                           </td>
                           <td className={cn(td, "max-w-56 text-sm text-ink-soft")} title={d.address ?? undefined}>
                             <span className="line-clamp-2">{placeOf(d.address) || "—"}</span>
@@ -175,7 +202,7 @@ function PanNeeded() {
   return <span className="inline-flex rounded-full bg-crimson/[0.08] px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap text-crimson-deep">PAN needed</span>;
 }
 
-function Toolbar({ filters, onApply }: { filters: Filters; onApply: (f: Filters) => void }) {
+function Toolbar({ filters, types, onApply }: { filters: Filters; types?: DonorsData["types"]; onApply: (f: Filters) => void }) {
   const [draft, setDraft] = useState(filters);
   const moreInUse = MORE.filter((k) => filters[k]).length;
   const [showMore, setShowMore] = useState(moreInUse > 0);
@@ -199,6 +226,21 @@ function Toolbar({ filters, onApply }: { filters: Filters; onApply: (f: Filters)
           ]}
           onChange={(pan) => onApply({ ...filters, pan })}
         />
+        {/* Absent from an API without the types: then the filter would do nothing. */}
+        {types || filters.type ? (
+          <Segmented<PanGroup | "">
+            label="Type"
+            value={filters.type as PanGroup | ""}
+            options={[
+              { value: "", label: "Any type" },
+              ...(["individual", "non_individual", "check"] as const).map((g) => ({
+                value: g,
+                label: types ? `${PAN_GROUP_LABEL[g]} (${types[g].toLocaleString("en-IN")})` : PAN_GROUP_LABEL[g],
+              })),
+            ]}
+            onChange={(type) => onApply({ ...filters, type })}
+          />
+        ) : null}
         <div className="flex min-w-64 flex-1 gap-2">
           <label className="relative min-w-0 flex-1">
             <span className="sr-only">Search</span>
@@ -283,13 +325,30 @@ function ExportButton({ filters, total }: { filters: Filters; total: number }) {
       const all = await getDonors({ ...filters, export: "1" });
       downloadCsv(
         `donors-${indiaToday()}.csv`,
-        ["Donor ID", "Name", "Mobile", "Email", "PAN", "PAN needed", "Address", "Registered", "Paid online donations", "Online total (Rs.)", "This financial year (Rs.)", "Last gift"],
+        [
+          "Donor ID",
+          "Name",
+          "Mobile",
+          "Donor IDs on this mobile",
+          "Email",
+          "PAN",
+          "Type",
+          "PAN needed",
+          "Address",
+          "Registered",
+          "Paid donations",
+          "Total (Rs.)",
+          "This financial year (Rs.)",
+          "Last gift",
+        ],
         all.rows.map((d) => [
           d.donor_id,
           d.name,
           d.mobile,
+          d.accounts_on_mobile ?? "",
           d.email,
           d.pan_no,
+          typeOf(d).label,
           d.pan_needed ? "Yes" : "",
           d.address,
           d.registered_on,

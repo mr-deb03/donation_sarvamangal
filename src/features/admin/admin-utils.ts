@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatAmount } from "@/lib/format";
 
-import { SignedOutError, type AdminSession } from "./adminApi";
+import { SignedOutError, type AdminSession, type DonationRow } from "./adminApi";
 
 /* ------------------------------------------------------------------ session */
 
@@ -152,6 +152,14 @@ export function downloadCsv(filename: string, header: string[], rows: (string | 
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/* ------------------------------------------------------------------ donations */
+
+/** A bank transfer or cheque entered here (RecordDonation.tsx); its UTR / cheque no. is in easebuzz_id. */
+export const enteredHere = (d: Pick<DonationRow, "source">) => d.source === "admin";
+
+/** What a donation's reference is called: "Cheque no.", "UTR", else Easebuzz's id. */
+export const referenceLabel = (d: Pick<DonationRow, "source" | "mode">) => (!enteredHere(d) ? "Easebuzz id" : d.mode === "cheque" ? "Cheque no." : "UTR");
 
 /* ------------------------------------------------------------------ dates */
 

@@ -1,9 +1,10 @@
 /**
- * /admin/donations — online donations: status tabs, search, more filters, paged and exportable.
- * A donation's details open in a side panel; pending ones can be checked with Easebuzz, and paid ones
- * have the trust's receipt (receipt-pdf.ts).
+ * /admin/donations — donations in this app: online ones (Easebuzz), and bank transfers and cheques entered here
+ * (RecordDonation.tsx). Status tabs, search, more filters, paged and exportable. A donation's details open in a
+ * side panel; pending ones can be checked with Easebuzz, paid ones have the trust's receipt (receipt-pdf.ts), and
+ * an entry made here by mistake can be cancelled.
  */
-import { ChevronRight, Download, FileText, HandCoins, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, Download, FileText, HandCoins, Plus, RefreshCw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 
@@ -13,14 +14,16 @@ import { cn } from "@/lib/cn";
 import { paymentModeLabel } from "@/lib/format";
 import { causeLabel } from "@/lib/reference";
 
-import { describe, downloadCsv, indiaToday, rupees, shortDate, td, tdNum, th, useAdmin, useAdminData } from "./admin-utils";
-import { checkDonation, getDonations, getDonor, SignedOutError, type DonationRow, type DonorDetail, type PaymentStatus } from "./adminApi";
+import { describe, downloadCsv, enteredHere, indiaToday, referenceLabel, rupees, shortDate, td, tdNum, th, useAdmin, useAdminData } from "./admin-utils";
+import { cancelDonation, checkDonation, getDonations, getDonor, SignedOutError, type DonationRow, type DonorDetail, type PaymentStatus } from "./adminApi";
+import { RecordDonationDrawer } from "./RecordDonation";
 import { downloadReceiptPdf, receiptNumber } from "./receipt-pdf";
 import { Avatar, Card, CopyButton, Drawer, EmptyState, FilterChips, LoadError, Loading, PageHeader, Pagination, Segmented, StatusBadge, TableWrap } from "./ui";
 
-const FILTERS = ["q", "from", "to", "status", "cause", "pan", "min", "max", "sort"] as const;
+const FILTERS = ["q", "from", "to", "status", "cause", "pan", "source", "min", "max", "sort"] as const;
 type Filters = Record<(typeof FILTERS)[number], string>;
-const MORE = ["from", "to", "cause", "min", "max", "pan", "sort"] as const;
+const MORE = ["from", "to", "cause", "min", "max", "pan", "source", "sort"] as const;
+const SOURCES: Record<string, string> = { online: "Online (Easebuzz)", admin: "Bank or cheque, entered here" };
 
 const field = "flex flex-col gap-1 text-sm font-semibold text-ink";
 const control = "min-h-11 w-full rounded-xl border border-ink/20 bg-white px-3 font-normal text-ink";
@@ -40,6 +43,7 @@ export function DonationsPage() {
     key,
   );
   const [open, setOpen] = useState<DonationRow | null>(null);
+  const [recording, setRecording] = useState(false);
 
   const setQuery = (next: Partial<Filters> & { page?: number; page_size?: number }) => {
     const merged: Record<string, string> = { ...filters, page: String(page), page_size: String(pageSize) };
@@ -56,6 +60,7 @@ export function DonationsPage() {
     filters.min && { key: "min", label: `${rupees(Number(filters.min))} or more` },
     filters.max && { key: "max", label: `Up to ${rupees(Number(filters.max))}` },
     filters.pan && { key: "pan", label: filters.pan === "given" ? "PAN given" : "No PAN" },
+    filters.source && { key: "source", label: SOURCES[filters.source] ?? filters.source },
     filters.sort && { key: "sort", label: `Sorted: ${SORTS[filters.sort] ?? filters.sort}` },
   ]
     .filter((c): c is { key: keyof Filters; label: string } => !!c)
@@ -65,8 +70,16 @@ export function DonationsPage() {
     <>
       <PageHeader
         title="Donations"
-        description="Online donations made through the donation page."
-        actions={data ? <ExportButton filters={filters} total={data.total} /> : null}
+        description="Online donations made through the donation page, and bank transfers and cheques entered here."
+        actions={
+          <div className="flex flex-wrap items-start gap-3">
+            <Button size="sm" onClick={() => setRecording(true)}>
+              <Plus aria-hidden />
+              Record a donation
+            </Button>
+            {data ? <ExportButton filters={filters} total={data.total} /> : null}
+          </div>
+        }
       />
 
       <Toolbar key={key} filters={filters} causes={data?.causes ?? []} onApply={(f) => setQuery({ ...f, page: 1 })} />
@@ -92,6 +105,7 @@ export function DonationsPage() {
                         <span className="block truncate font-semibold text-ink">{d.donor_name || d.donor_id}</span>
                         <span className="block truncate text-sm text-ink-muted">
                           <span className="tabular-nums">{d.donor_id}</span> · {shortDate(d.date)} · {causeLabel(d.cause)}
+                          {enteredHere(d) ? ` · ${paymentModeLabel(d.mode)}` : ""}
                         </span>
                       </span>
                       <span className="flex flex-col items-end gap-1">
@@ -183,7 +197,13 @@ export function DonationsPage() {
       ) : null}
 
       {/* The open donation as the latest list has it (after a check with Easebuzz, say). */}
-      <DonationDrawer d={open ? (data?.rows.find((r) => r.id === open.id) ?? open) : null} onClose={() => setOpen(null)} onChanged={reload} />
+      <DonationDrawer
+        d={open ? (data?.rows.find((r) => r.id === open.id) ?? open) : null}
+        onClose={() => setOpen(null)}
+        onChanged={reload}
+        onCancelled={() => (setOpen(null), reload())}
+      />
+      <RecordDonationDrawer open={recording} onClose={() => setRecording(false)} onRecorded={reload} />
     </>
   );
 }
@@ -234,7 +254,7 @@ function Toolbar({ filters, causes, onApply }: { filters: Filters; causes: strin
       </div>
       {showMore ? (
         <div id="donation-filters" className="mt-4 border-t border-line pt-4">
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
             <label className={field}>
               From
               <input type="date" className={control} value={draft.from} max={draft.to || undefined} onChange={set("from")} />
@@ -268,6 +288,17 @@ function Toolbar({ filters, causes, onApply }: { filters: Filters; causes: strin
                 <option value="">Any</option>
                 <option value="given">PAN given</option>
                 <option value="none">No PAN</option>
+              </select>
+            </label>
+            <label className={field}>
+              Paid
+              <select className={control} value={draft.source} onChange={set("source")}>
+                <option value="">Any way</option>
+                {Object.entries(SOURCES).map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
               </select>
             </label>
             <label className={field}>
@@ -328,11 +359,14 @@ export function DonationDrawer({
   donor,
   onClose,
   onChanged,
+  onCancelled,
 }: {
   d: DonationLike | null;
   donor?: DonorDetail["donor"];
   onClose: () => void;
   onChanged: () => void;
+  /** After a bank transfer or cheque entered here is cancelled (it leaves the list). */
+  onCancelled: () => void;
 }) {
   return (
     <Drawer title={d ? `Donation no. ${d.id}` : ""} open={!!d} onClose={onClose}>
@@ -358,6 +392,18 @@ export function DonationDrawer({
               </p>
               <ReceiptButton d={d} donor={donor} label="Download receipt" className="mt-2" />
             </div>
+          ) : null}
+          {enteredHere(d) ? (
+            <p className="mt-4 text-sm text-ink-soft">
+              {d.mode === "cheque" ? "A cheque" : "A bank transfer"}, entered here by the admin
+              {d.remarks ? (
+                <>
+                  : <q className="text-ink">{d.remarks}</q>
+                </>
+              ) : (
+                "."
+              )}
+            </p>
           ) : null}
           {d.donor_id ? (
             <section className="mt-6">
@@ -385,14 +431,69 @@ export function DonationDrawer({
               <Row label="Mode">{d.mode ? paymentModeLabel(d.mode) : "—"}</Row>
               <Row label="PAN given with it">{d.pan_given || "—"}</Row>
               <RefRow label="Order id" value={d.order_id} />
-              <RefRow label="Easebuzz id" value={d.easebuzz_id} />
+              <RefRow label={referenceLabel(d)} value={d.easebuzz_id} />
               <RefRow label="Trust txn no." value={d.txn_id} />
               <RefRow label="Donation no." value={d.id} />
             </dl>
           </section>
+          {enteredHere(d) ? <CancelEntry key={d.id} id={d.id} onCancelled={onCancelled} /> : null}
         </>
       ) : null}
     </Drawer>
+  );
+}
+
+/**
+ * "Cancel this entry": for a bank transfer or cheque entered here by mistake (wrong donor, amount or reference).
+ * Two steps; the API marks it obsolete, so it leaves the lists, the totals and the PAN count. Online
+ * donations can't be cancelled.
+ */
+function CancelEntry({ id, onCancelled }: { id: number; onCancelled: () => void }) {
+  const { signOut } = useAdmin();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function cancel() {
+    setBusy(true);
+    setError(null);
+    try {
+      await cancelDonation(id);
+      onCancelled();
+    } catch (err) {
+      if (err instanceof SignedOutError) return signOut(true);
+      setError(describe(err));
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="mt-6 border-t border-line pt-4">
+      {confirming ? (
+        <div className="rounded-2xl bg-crimson/5 p-4 ring-1 ring-crimson/25">
+          <p className="text-sm text-ink-soft">
+            Cancel donation no. {id}? It leaves the lists and the totals, and its receipt no. {receiptNumber(id)} is no longer valid. If the
+            receipt was sent to the donor, let them know.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            <Button variant="secondary" size="sm" onClick={cancel} loading={busy} className="text-crimson">
+              Yes, cancel it
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirming(false)} disabled={busy}>
+              Keep it
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button variant="ghost" size="sm" onClick={() => setConfirming(true)} className="text-crimson">
+          <Trash2 aria-hidden />
+          Cancel this entry
+        </Button>
+      )}
+      {error ? (
+        <Alert tone="error" role="alert" className="mt-2">
+          {error}
+        </Alert>
+      ) : null}
+    </section>
   );
 }
 
@@ -476,6 +577,9 @@ export function ReceiptButton({
         cause: causeLabel(d.cause),
         mode: d.mode ? paymentModeLabel(d.mode) : "",
         transactionNo: d.easebuzz_id || d.txn_id || d.order_id,
+        // A bank transfer or cheque entered here: no "processed by Easebuzz", and "Cheque No." for a cheque.
+        online: !enteredHere(d),
+        cheque: enteredHere(d) && d.mode === "cheque",
       });
     } catch (err) {
       if (err instanceof SignedOutError) return signOut(true);
@@ -517,7 +621,23 @@ function ExportButton({ filters, total }: { filters: Filters; total: number }) {
       const all = await getDonations({ ...filters, export: "1" });
       downloadCsv(
         `donations-${indiaToday()}.csv`,
-        ["Date", "Donation no.", "Donor ID", "Donor", "Mobile", "Cause", "Amount (Rs.)", "Status", "Payment mode", "PAN given", "Order id", "Easebuzz id", "Trust txn no."],
+        [
+          "Date",
+          "Donation no.",
+          "Donor ID",
+          "Donor",
+          "Mobile",
+          "Cause",
+          "Amount (Rs.)",
+          "Status",
+          "Paid",
+          "Payment mode",
+          "PAN given",
+          "Order id",
+          "Easebuzz id / UTR / cheque no.",
+          "Trust txn no.",
+          "Note",
+        ],
         all.rows.map((d) => [
           d.date,
           d.id,
@@ -527,11 +647,13 @@ function ExportButton({ filters, total }: { filters: Filters; total: number }) {
           causeLabel(d.cause),
           d.amount,
           d.status === "success" ? "Paid" : d.status === "failed" ? "Failed" : "Pending",
+          enteredHere(d) ? "Entered here" : "Online",
           d.mode ? paymentModeLabel(d.mode) : "",
           d.pan_given,
           d.order_id,
           d.easebuzz_id,
           d.txn_id,
+          d.remarks ?? "",
         ]),
       );
     } catch (err) {

@@ -1,5 +1,6 @@
 /**
- * The trust's donation receipt for a paid online donation, made in /admin (owner's call, 3 Dec 2026).
+ * The trust's donation receipt for a paid online donation, made in /admin (owner's call, 3 Dec 2026) — and,
+ * from 4 Dec 2026, for a bank transfer or cheque entered there (same layout, number series and 80G notes).
  *
  * It follows the receipts the old admin panel makes (sarvam_donation_management/public/pdf_file.js):
  * A5 landscape; the trust's registration, PAN and contact at the top; the donor's name, Donor ID,
@@ -29,9 +30,16 @@ export interface DonationReceipt {
   amount: number;
   /** Shown as "Donation type": the cause's name, e.g. "Health". */
   cause: string;
-  /** "UPI", "Net banking"… */
+  /** "UPI", "Net banking"… — or "Bank transfer" / "Cheque" for money paid straight to the trust. */
   mode: string;
   transactionNo?: string | null;
+  /**
+   * false: paid straight to the trust's bank account or by cheque, and entered in the admin (Dec 2026) —
+   * the mode is printed as it is, not as "Online - …", and Easebuzz isn't named. Default true.
+   */
+  online?: boolean;
+  /** A cheque: "Cheque No." instead of "Transaction No.". */
+  cheque?: boolean;
 }
 
 /** The trust's 80G approval date, as printed on the old panel's receipts. */
@@ -201,8 +209,8 @@ export async function drawReceipt(r: DonationReceipt) {
     ["Receipt Date", ddmmyyyy(r.date)],
     ["Amount", amountLine(r.amount), true],
     ["Donation Type", plain(r.cause)],
-    ["Mode Of Payment", `Online${r.mode ? ` - ${plain(r.mode)}` : ""}`],
-    ["Transaction No.", plain(r.transactionNo) || "-"],
+    ["Mode Of Payment", r.online === false ? plain(r.mode) || "-" : `Online${r.mode ? ` - ${plain(r.mode)}` : ""}`],
+    [r.cheque ? "Cheque No." : "Transaction No.", plain(r.transactionNo) || "-"],
   ];
   doc.setLineWidth(0.25);
   doc.setDrawColor(...RULE);
@@ -239,7 +247,7 @@ export async function drawReceipt(r: DonationReceipt) {
   doc.setFontSize(7.5);
   doc.setTextColor(...MUTED);
   doc.text("This is a computer-generated receipt.", M, 132);
-  doc.text("Payments processed by Easebuzz", right, 132, { align: "right" });
+  if (r.online !== false) doc.text("Payments processed by Easebuzz", right, 132, { align: "right" });
   doc.setDrawColor(...INK);
   doc.setLineWidth(0.5);
   doc.line(M, 135.5, right, 135.5);

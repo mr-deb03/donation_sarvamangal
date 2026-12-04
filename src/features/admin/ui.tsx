@@ -2,6 +2,7 @@
 import {
   ArrowDownRight,
   ArrowUpRight,
+  Building2,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -11,6 +12,8 @@ import {
   Copy,
   LoaderCircle,
   Minus,
+  TriangleAlert,
+  UserRound,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -22,7 +25,7 @@ import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 
 import { initials } from "./admin-utils";
-import type { PaymentStatus } from "./adminApi";
+import type { PanType, PaymentStatus } from "./adminApi";
 
 /* ------------------------------------------------------------------ page */
 
@@ -194,6 +197,25 @@ export function StatusBadge({ status }: { status: PaymentStatus }) {
     <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap", s.className)}>
       <s.Icon className="size-3.5" aria-hidden />
       {s.label}
+    </span>
+  );
+}
+
+/** A donor's kind, by their PAN's 4th letter: Individual, Company, Trust…; "No PAN" / "PAN to check". */
+export function PanTypeBadge({ type }: { type: PanType }) {
+  const Icon = type.group === "individual" ? UserRound : type.group === "non_individual" ? Building2 : TriangleAlert;
+  const look =
+    type.group === "non_individual"
+      ? "bg-ink/[0.07] text-ink"
+      : type.group === "individual"
+        ? "bg-paper-2 text-ink-soft ring-1 ring-line ring-inset"
+        : type.label === "No PAN"
+          ? "text-ink-muted"
+          : "bg-marigold-soft text-ink";
+  return (
+    <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap", look)}>
+      {type.label === "No PAN" ? null : <Icon className="size-3.5" aria-hidden />}
+      {type.label}
     </span>
   );
 }

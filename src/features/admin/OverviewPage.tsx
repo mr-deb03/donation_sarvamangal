@@ -366,6 +366,8 @@ function TallyCard({ s }: { s: Summary }) {
   if (!t) return null;
   // Paid in the period, by payment date; then the moves between years (for a whole financial year).
   const paid = t.online?.paid ?? onlineOf(s);
+  // Of those, bank transfers and cheques entered here (RecordDonation.tsx).
+  const entered = t.online?.paid_entered_by_admin;
   const { less, add } = movedBetweenYears(s, t);
   const how = [
     t.for_online.by_reference ? `${count(t.for_online.by_reference, "receipt")} by transaction no.` : "",
@@ -387,7 +389,16 @@ function TallyCard({ s }: { s: Summary }) {
             </tr>
           </thead>
           <tbody>
-            <TallyRow label="Online donations, paid" note="Easebuzz, by payment date" money={paid} swatch={ONLINE} />
+            <TallyRow
+              label={entered?.count ? "Donations in this app, paid" : "Online donations, paid"}
+              note={
+                entered?.count
+                  ? `By payment date: ${rupees(paid.amount - entered.amount)} through Easebuzz, and ${rupees(entered.amount)} in ${count(entered.count, "bank transfer or cheque", "bank transfers and cheques")} entered here`
+                  : "Easebuzz, by payment date"
+              }
+              money={paid}
+              swatch={ONLINE}
+            />
             <TallyRow
               label="Receipts in the old admin panel"
               note={t.by === "financial_year" ? "By financial year (FIN. YEAR in the receipt sheet)" : "By receipt date"}

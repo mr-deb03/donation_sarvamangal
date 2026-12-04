@@ -64,11 +64,14 @@ export function useDonorStatus(mobile: string, amount: number) {
   else if (askingNow) check = { mobile, state: "checking" };
 
   const failedForAmount = !!askingNow && askingNow.amount === amount && askingNow.failed;
-  const panRequired = forMobile && amount && !failedForAmount ? (forMobile.status.pan_required ?? undefined) : undefined;
+  const answered = forMobile && amount && !failedForAmount ? forMobile.status : null;
+  const panRequired = answered ? (answered.pan_required ?? undefined) : undefined;
 
   return {
     check,
     panRequired,
+    /** The same, for one of the number's Donor IDs (status.accounts) — a number can have several. */
+    accountPanRequired: (donorId: string) => (answered?.accounts?.find((a) => a.donor_id === donorId)?.pan_required ?? undefined) as boolean | undefined,
     /** After registering: the fresh status (asked with the same amount) for this number. */
     setStatus: (status: DonorStatus) => setAnswer({ mobile, amount, status }),
   };

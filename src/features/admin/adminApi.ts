@@ -57,13 +57,16 @@ export async function signIn(username: string, password: string): Promise<AdminS
   return s;
 }
 
-async function adminCall<T>(path: string, opts: { query?: Record<string, string>; method?: "GET" | "POST"; signal?: AbortSignal } = {}) {
+async function adminCall<T>(
+  path: string,
+  opts: { query?: Record<string, string>; method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal } = {},
+) {
   const s = getSession();
   if (!s) throw new SignedOutError();
   try {
     return await apiRequest<T>(`/donation_admin/api/v1${path}`, {
       ...opts,
-      body: opts.method === "POST" ? {} : undefined,
+      body: opts.method === "POST" ? (opts.body ?? {}) : undefined,
       headers: { Authorization: `Bearer ${s.token}` },
       timeoutMs: 30_000,
     });
@@ -85,6 +88,13 @@ const clean = (q: Record<string, string | undefined>) =>
 export interface Money {
   count: number;
   amount: number;
+}
+
+/** What kind of donor a PAN says (src/lib/pan.ts — the API works it out the same way). */
+export interface PanType {
+  group: "individual" | "non_individual" | "check";
+  /** "Individual", "Company", "Firm / LLP", "Trust"…, or "No PAN" / "PAN to check". */
+  label: string;
 }
 
 /** Money with the first and last payment date of the payments in it (null when there are none). */
@@ -140,6 +150,8 @@ export interface Tally {
   online?: Money & {
     /** Paid in the period (by payment date). paid − the two "not counted here" + the two "counted here" = counted. */
     paid?: Money;
+    /** Of `paid`: bank transfers and cheques entered in this app's admin (Dec 2026); the rest came through Easebuzz. */
+    paid_entered_by_admin?: Money;
     /** Counted here: receipted in this year, paid in another. */
     paid_in_other_years?: DatedMoney;
     /** Counted here (the current year): paid in an ended year, not receipted yet. */
@@ -167,6 +179,10 @@ export interface DonationRow {
   easebuzz_id: string | null;
   pan_given: string | null;
   order_id: string | null;
+  /** "admin": a bank transfer or cheque entered here (its UTR / cheque no. in easebuzz_id). Absent from older APIs. */
+  source?: "online" | "admin";
+  /** The admin's note on such an entry. */
+  remarks?: string | null;
 }
 
 export interface Page<T> {
@@ -194,11 +210,17 @@ export interface DonorRow {
   fy_total: number;
   last_donation: string | null;
   pan_needed: boolean;
+  /** By the PAN's 4th letter. Absent from older APIs. */
+  pan_type?: PanType;
+  /** Donor IDs with this mobile number, this one included. */
+  accounts_on_mobile?: number;
 }
 
 export interface DonorsPage extends Page<DonorRow> {
   financial_year: { start: string; end: string };
   pan_required_from: number;
+  /** How many donors of each kind match the other filters (the type filter aside). */
+  types?: Record<PanType["group"], number>;
 }
 
 export interface DonorDetail {
@@ -214,7 +236,10 @@ export interface DonorDetail {
     pan_no: string | null;
     address: string | null;
     registered_on: string | null;
+    pan_type?: PanType;
   };
+  /** The other Donor IDs with this mobile number (a person and their proprietorship, a family, a firm…). */
+  other_accounts?: { donor_id: string; name: string | null; pan_type: PanType; same_pan: boolean }[];
   donations: Omit<DonationRow, "donor_id" | "donor_name" | "mobile">[];
   receipts: {
     id: number;
@@ -253,3 +278,39 @@ export const getDonor = (donorId: string, signal?: AbortSignal) =>
   adminCall<DonorDetail>(`/donors/${encodeURIComponent(donorId)}/`, { signal });
 
 export const checkDonation = (id: number) => adminCall<CheckResult>(`/donations/${id}/check/`, { method: "POST" });
+
+export interface RecordDonationInput {
+  donor_id: string;
+  amount: number;
+  /** YYYY-MM-DD, the day the money was received. */
+  date: string;
+  mode: "bank_transfer" | "cheque";
+  /** UTR / bank reference, or cheque no. */
+  reference: string;
+  purpose_of_donation: string;
+  pan_no?: string;
+  note?: string;
+  /** Record it even though the old admin panel has a receipt with this reference (ALREADY_RECEIPTED). */
+  allow_receipted?: boolean;
+}
+
+export interface RecordedDonation {
+  id: number;
+  donor_id: string;
+  date: string;
+  amount: number;
+  cause: string;
+  mode: "bank_transfer" | "cheque";
+  reference: string;
+  /** No PAN on file, and the donor's gifts in that financial year now reach the threshold. */
+  pan_needed: boolean;
+  financial_year: string;
+  fy_total: number;
+}
+
+/** A donation paid straight to the bank or by cheque (API: admin_record_donation.js). */
+export const recordDonation = (input: RecordDonationInput) =>
+  adminCall<RecordedDonation>("/donations/", { method: "POST", body: input });
+
+/** Cancels a bank transfer or cheque entered here by mistake (never an online one). */
+export const cancelDonation = (id: number) => adminCall<{ id: number }>(`/donations/${id}/cancel/`, { method: "POST" });

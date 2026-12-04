@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, IdCard, LoaderCircle, Lock, Smartphone, UserPlus } from "lucide-react";
+import { Building2, CircleAlert, CircleCheck, IdCard, LoaderCircle, Lock, Plus, Smartphone, UserPlus, UserRound } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
@@ -17,12 +17,15 @@ import {
   logError,
   registerDonorByMobile,
   startEasebuzzCheckout,
+  waitForNewAccount,
   waitForRegistration,
+  type DonorAccount,
   type DonorStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { isGatewayPending, isGatewaySuccess, openEasebuzzCheckout } from "@/lib/easebuzz";
 import { cleanAmount, displayFinancialYear, financialYearLabel, titleCase } from "@/lib/format";
+import { panType } from "@/lib/pan";
 import { recordGatewayResponse, savePending, type DonorForm } from "@/lib/pending";
 import { CAUSES, INDIAN_STATES, PAN_REQUIRED_FROM, SUGGESTED_AMOUNTS, type Cause } from "@/lib/reference";
 import {
@@ -37,6 +40,7 @@ import {
   districtsFor,
   mobileError,
   nameError,
+  organisationNameError,
   panError,
   pincodeError,
 } from "@/lib/validation";
@@ -45,14 +49,23 @@ import { GiftSummary } from "./GiftSummary";
 import { useDonorStatus } from "./useDonorStatus";
 
 type Phase = "idle" | "registering" | "preparing" | "checkout";
-/** Every form field, plus "addressTotal" for the whole address being too long. */
-type Field = keyof DonorForm | "amount" | "pan" | "addressTotal" | "declaration";
+/**
+ * Every form field, plus "addressTotal" for the whole address being too long, "account" for which of
+ * the number's Donor IDs gives, and "orgName" for a firm's, company's or trust's name.
+ */
+type Field = keyof DonorForm | "amount" | "pan" | "addressTotal" | "declaration" | "account" | "orgName";
+/** Who a new Donor ID is for: a person (first, middle and surname), or a firm, company or trust (one name). */
+type Kind = "person" | "organisation";
+/** The "account" choice for registering another Donor ID on a number that has some. */
+const NEW_ACCOUNT = "new";
 type Errors = Partial<Record<Field, string>>;
 
 /** Fields in page order, so the first error gets focus. */
 const ORDER: Field[] = [
   "amount",
   "mobile",
+  "account",
+  "orgName",
   "firstName",
   "middleName",
   "lastName",
@@ -70,6 +83,8 @@ const FIELD_ID: Record<Field, string> = {
   middleName: "don-middle",
   lastName: "don-last",
   mobile: "don-mobile",
+  account: "don-account",
+  orgName: "don-org",
   pan: "don-pan",
   address: "don-address",
   city: "don-city",
@@ -142,44 +157,77 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
   const [errors, setErrors] = useState<Errors>({});
   const [phase, setPhase] = useState<Phase>("idle");
   const [requestError, setRequestError] = useState("");
-  /** Creating the donation answered PAN_REQUIRED for this mobile + amount (the status check
-   *  hadn't answered yet, or the year's total changed since). */
-  const [serverWantsPan, setServerWantsPan] = useState<{ mobile: string; amount: string } | null>(null);
+  /** Creating the donation answered PAN_REQUIRED for this mobile + amount + Donor ID (the status
+   *  check hadn't answered yet, or the year's total changed since). */
+  const [serverWantsPan, setServerWantsPan] = useState<{ mobile: string; amount: string; account: string } | null>(null);
+  /** Which of the number's Donor IDs gives — a donor_id, or NEW_ACCOUNT — for the number it was chosen for. */
+  const [choice, setChoice] = useState<{ mobile: string; value: string }>({ mobile: "", value: "" });
+  const [kind, setKind] = useState<Kind>("person");
+  const [orgName, setOrgName] = useState("");
   const attempt = useRef(0);
 
   const amountValue = amount && !amountError(amount) ? Number(amount) : 0;
-  const { check, panRequired: panForGift, setStatus } = useDonorStatus(form.mobile, amountValue);
+  const { check, panRequired: panForNumber, accountPanRequired, setStatus } = useDonorStatus(form.mobile, amountValue);
   const status: DonorStatus | undefined = check?.state === "ready" ? check.status : undefined;
 
   const threshold = status?.pan_required_from ?? PAN_REQUIRED_FROM;
   const fyLabel = displayFinancialYear(status?.financial_year ?? financialYearLabel());
-  // PAN rule — the API decides, from the donor it finds by mobile number: never asked if their
-  // record already has a PAN; otherwise asked once this financial year's gifts, this one included,
-  // reach the threshold or more (for a new donor: a gift of ₹1,000+). The field appears only when
-  // the API has said so — on the mobile check, or on PAN_REQUIRED when the donation is created.
-  // The form never guesses: a donor with a PAN on file is never asked.
-  const panNeeded = panForGift === true || (serverWantsPan?.mobile === form.mobile && serverWantsPan.amount === amount);
   // Mobile number first: the API says whether it's a known donor (or one whose Donor ID is on its
-  // way), and the name registered to it.
+  // way), and the Donor IDs registered to it.
   const knownDonor = !!status && (status.registered || status.registration_pending);
-  // Only a new donor gives an address — it goes with the Donor ID the API creates.
-  const addressNeeded = !!status && !knownDonor;
+  // A number can have several Donor IDs — a person and their proprietorship (same PAN), a family, a
+  // firm, company or trust (owner's call, 4 Dec 2026): the donor chooses which gives, or adds another.
+  // An API without `accounts` (older) has one Donor ID per number, as before.
+  const accounts: DonorAccount[] = status?.registered ? (status.accounts ?? []) : [];
+  const chosen = choice.mobile === form.mobile ? choice.value : "";
+  const accountId = chosen || (accounts.length === 1 ? accounts[0].donor_id : "");
+  const newAccount = accounts.length > 0 && accountId === NEW_ACCOUNT;
+  const account = accounts.find((a) => a.donor_id === accountId);
+  // A new Donor ID — for a new number, or another account on a known one — needs who it's for (a
+  // person's three names, or a firm's name) and an address. Also shown when the check failed.
+  const newDetails = check?.state === "error" || (check?.state === "ready" && !knownDonor) || newAccount;
+  const organisation = newDetails && kind === "organisation";
+  const addressNeeded = (!!status && !knownDonor) || newAccount;
   /** The chosen state's districts for "City / district" — null for "Other" (typed in) or no state yet. */
   const cityChoices = districtsFor(form.state);
-  /** A known donor's name as registered: shown read-only, never sent back. */
-  const registeredName = knownDonor ? (status?.name ?? null) : null;
-  // The names appear once the number has been checked — read-only for a known donor, to fill in for
-  // a new one (or when the check failed). A known donor with no name on record isn't asked for one.
-  const namesShown = check?.state === "error" || (check?.state === "ready" && (!!registeredName || !knownDonor));
-  const namesEditable = namesShown && !registeredName;
+  /** A known donor's name as registered (an older API, or a Donor ID on its way): read-only, never sent back. */
+  const registeredName = knownDonor && !accounts.length ? (status?.name ?? null) : null;
+  const namesShown = newDetails ? kind === "person" : check?.state === "ready" && !!registeredName;
+  const namesEditable = newDetails && kind === "person";
+  // PAN rule — the API decides, for the Donor ID that gives: never asked if its record already has a
+  // PAN; otherwise asked once this financial year's gifts, this one included, reach the threshold or
+  // more (a new Donor ID: a gift of ₹1,000+). A firm, company or trust that's registering always gives
+  // its PAN (it says what kind of donor it is). The field appears only when the API has said so — on
+  // the mobile check, or on PAN_REQUIRED when the donation is created. The form never guesses: a
+  // Donor ID with a PAN on file is never asked.
+  const panForGift = organisation
+    ? true
+    : newAccount
+      ? amountValue
+        ? amountValue >= threshold
+        : undefined
+      : accounts.length
+        ? account
+          ? accountPanRequired(account.donor_id)
+          : undefined
+        : panForNumber;
+  const panNeeded =
+    panForGift === true ||
+    (serverWantsPan?.mobile === form.mobile &&
+      serverWantsPan.amount === amount &&
+      (!serverWantsPan.account || serverWantsPan.account === accountId));
 
   const busy = phase !== "idle";
-  const donorName = titleCase(
-    (registeredName
-      ? [registeredName.first_name, registeredName.middle_name, registeredName.last_name]
-      : [form.firstName, form.middleName, form.lastName]
-    ).join(" "),
-  );
+  const donorName = organisation
+    ? orgName.trim().replace(/\s+/g, " ")
+    : titleCase(
+        account
+          ? (account.name ?? account.donor_id)
+          : (registeredName && !newDetails
+              ? [registeredName.first_name, registeredName.middle_name, registeredName.last_name]
+              : [form.firstName, form.middleName, form.lastName]
+            ).join(" "),
+      );
 
   const clearError = (field: Field) => errors[field] && setErrors((prev) => ({ ...prev, [field]: undefined }));
   const setField = (field: keyof DonorForm, value: string) => {
@@ -195,6 +243,15 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
   }, [focusRequest]);
   const focusField = (field: Field) => setFocusRequest((prev) => ({ field, seq: (prev?.seq ?? 0) + 1 }));
 
+  /** A PAN that doesn't fit who's registering: a company's, firm's or trust's PAN for a person. */
+  const panKindError = (value: string) => {
+    if (!namesEditable) return "";
+    const type = panType(value);
+    return type.group === "non_individual"
+      ? `This PAN isn't a person's (its 4th letter, ${value[3]}, means: ${type.label}). To give as a firm, company or trust, choose that above.`
+      : "";
+  };
+
   async function pay(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -202,8 +259,10 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
     const found: Errors = {
       amount: amountError(amount) || undefined,
       mobile: mobileError(form.mobile) || undefined,
+      account: accounts.length > 1 && !accountId ? "Choose who is giving." : undefined,
+      orgName: (organisation && organisationNameError(orgName)) || undefined,
       ...(namesEditable ? nameErrors(form) : {}),
-      pan: (panNeeded && panError(pan)) || undefined,
+      pan: (panNeeded && (panError(pan) || panKindError(pan))) || undefined,
       ...(addressNeeded ? addressErrors(form) : {}),
       declaration: declared ? undefined : "Please tick the declaration to continue.",
     };
@@ -221,28 +280,71 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
     // Only when it's asked for (it's valid by now). The API keeps it with the donation and adds it
     // to the donor's record once the payment succeeds.
     const panToSend = panNeeded ? pan : null;
+    /** A new Donor ID's name, as registered. */
+    const newName = organisation
+      ? orgName.trim().replace(/\s+/g, " ")
+      : [form.firstName, form.middleName, form.lastName].map((n) => n.trim()).join(" ");
+    /** The Donor ID that gives; undefined: the number's only one (or, for an unknown number, the PAN's). */
+    let donorId: string | undefined;
     let action = "check your details";
 
     try {
-      // 1. Make sure this mobile number has a Donor ID (the API issues it).
+      // 1. Which Donor ID gives — making sure it exists (the API issues it).
       let known = status;
       if (!known) known = await getDonorStatus(mobile, { amount: amountNumber });
+      const knownAccounts = known.registered ? (known.accounts ?? []) : [];
+      if (!status && knownAccounts.length > 1) {
+        // The number's Donor IDs weren't on screen yet (the check hadn't answered): choose one first.
+        setStatus(known);
+        setErrors({ account: "This number has more than one Donor ID. Choose who is giving." });
+        focusField("account");
+        return;
+      }
       if (!known.registered && !known.registration_pending && !addressNeeded) {
         // New donor, but the number hadn't been checked yet, so their details weren't on screen.
         setStatus(known);
-        setErrors({ ...(namesEditable ? {} : nameErrors(form)), ...addressErrors(form) });
-        focusField(namesEditable ? "address" : "firstName");
+        setErrors({ ...(namesEditable || organisation ? {} : nameErrors(form)), ...addressErrors(form) });
+        focusField(namesEditable || organisation ? "address" : "firstName");
         return;
       }
-      if (!known.registered) {
+      if (known.registered && newAccount) {
+        // Another Donor ID on a number that has some: a firm, company or trust, or someone else.
+        setPhase("registering");
+        action = "create the new Donor ID";
+        const reg = await register(true);
+        if (!reg) return; // refused — explained on screen
+        donorId = reg.donor_id;
+        if (!donorId) {
+          const ready = await waitForNewAccount(
+            mobile,
+            knownAccounts.map((a) => a.donor_id),
+            newName,
+            { amount: amountNumber },
+          );
+          if (!ready) {
+            setRequestError(
+              "The new account's details are saved, but its Donor ID is taking longer than usual. Please wait a minute and press Pay again — it won't be registered twice.",
+            );
+            setPhase("idle");
+            return;
+          }
+          setStatus(ready.status);
+          donorId = ready.donorId;
+        }
+        // It's one of the number's Donor IDs now: another try gives from it.
+        setChoice({ mobile, value: donorId });
+      } else if (known.registered) {
+        // The Donor ID chosen — or the number's only one. (An older API lists none: it uses the number's.)
+        donorId = account?.donor_id ?? (knownAccounts.length === 1 ? knownAccounts[0].donor_id : undefined);
+      } else {
         setPhase("registering");
         action = "create your Donor ID";
         // Already registered a moment ago: just wait for the Donor ID (the names on screen are
         // the registered ones, read-only — nothing to send).
         let reg: { status: "registered" | "pending" } = { status: "pending" };
         if (!known.registration_pending) {
-          const result = await registerNewDonor();
-          if (!result) return; // the address was refused — explained on screen
+          const result = await register(false);
+          if (!result) return; // refused — explained on screen
           reg = result;
         }
         if (reg.status === "pending") {
@@ -268,6 +370,7 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
           amount: amountNumber,
           purpose_of_donation: cause.value,
           pan_no: panToSend,
+          ...(donorId ? { donor_id: donorId } : {}),
         });
       } catch (err) {
         const handled = handleDonationError(err);
@@ -312,13 +415,18 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
       }
     }
 
-    /** register_donor_by_mobile with what the new donor typed; null if the API refused the address. */
-    async function registerNewDonor(): Promise<{ status: "registered" | "pending" } | null> {
+    /**
+     * register_donor_by_mobile with what was typed — a person's names or a firm's name, and the address;
+     * another: another Donor ID on a number that has some. null if the API refused (explained on screen).
+     */
+    async function register(another: boolean): Promise<{ status: "registered" | "pending"; donor_id?: string } | null> {
       try {
         return await registerDonorByMobile({
-          first_name: form.firstName.trim(),
-          middle_name: form.middleName.trim(),
-          last_name: form.lastName.trim(),
+          account_kind: organisation ? "organisation" : "person",
+          ...(organisation
+            ? { organisation_name: newName }
+            : { first_name: form.firstName.trim(), middle_name: form.middleName.trim(), last_name: form.lastName.trim() }),
+          ...(another ? { new_account: true } : {}),
           mobile,
           pan_no: panToSend,
           address: form.address.trim().replace(/\s+/g, " "),
@@ -327,15 +435,44 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
           pincode: form.pincode,
         });
       } catch (err) {
-        if (err instanceof ApiError && err.code === "INVALID_ADDRESS") {
-          // The API's own words (e.g. "Choose a state from the list") — written for donors.
-          logError("register", err);
-          setRequestError(`Please check your address: ${err.detail.replace(/\.$/, "")}.`);
-          setPhase("idle");
-          focusField("address");
-          return null;
+        if (!(err instanceof ApiError)) throw err;
+        logError("register", err);
+        switch (err.code) {
+          case "INVALID_ADDRESS":
+            // The API's own words (e.g. "Choose a state from the list") — written for donors.
+            setRequestError(`Please check your address: ${err.detail.replace(/\.$/, "")}.`);
+            focusField("address");
+            break;
+          case "INVALID_NAME":
+            setRequestError(`Please check the name: ${err.detail.replace(/\.$/, "")}.`);
+            focusField(organisation ? "orgName" : "firstName");
+            break;
+          case "PAN_REQUIRED":
+          case "INVALID_PAN":
+            setErrors({ pan: organisation ? "Enter the PAN of the firm, company or trust." : panError("x") });
+            focusField("pan");
+            break;
+          case "PAN_NOT_A_PERSON":
+            setErrors({ pan: "This PAN isn't a person's. To give as a firm, company or trust, choose that above." });
+            focusField("pan");
+            break;
+          case "PAN_BELONGS_TO_ANOTHER_DONOR":
+            setErrors({
+              pan: `This PAN is registered with a different mobile number. Please use that number, or call us on ${trust.phone}.`,
+            });
+            focusField("pan");
+            break;
+          case "ACCOUNT_PENDING":
+            setRequestError("Another account on this number was registered a moment ago. Please wait a minute and press Pay again.");
+            break;
+          case "TOO_MANY_ACCOUNTS":
+            setRequestError(`This number already has as many Donor IDs as it can. Please call us on ${trust.phone}.`);
+            break;
+          default:
+            throw err;
         }
-        throw err;
+        setPhase("idle");
+        return null;
       }
     }
 
@@ -344,7 +481,7 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
       logError("create donation", err);
       switch (err.code) {
         case "PAN_REQUIRED":
-          setServerWantsPan({ mobile, amount });
+          setServerWantsPan({ mobile, amount, account: donorId ?? "" });
           setErrors({ pan: "Please enter your PAN to continue." });
           focusField("pan");
           return true;
@@ -359,7 +496,11 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
           focusField("pan");
           return true;
         case "DONOR_NOT_FOUND":
-          setRequestError("Your Donor ID isn't ready yet. Please wait a minute and press Pay again.");
+          setRequestError(
+            donorId
+              ? "We couldn't find that Donor ID on this number. Please check the number and choose again."
+              : "Your Donor ID isn't ready yet. Please wait a minute and press Pay again.",
+          );
           return true;
         default:
           return false;
@@ -515,11 +656,55 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
 
               {errors.mobile ? null : <MobileStatus check={check} />}
 
+              {accounts.length ? (
+                <AccountPicker
+                  accounts={accounts}
+                  pending={status?.pending_accounts ?? []}
+                  value={accountId}
+                  onChange={(value) => {
+                    setChoice({ mobile: form.mobile, value });
+                    setErrors((p) => ({ ...p, account: undefined, pan: undefined }));
+                  }}
+                  error={errors.account}
+                />
+              ) : null}
+
+              {newDetails ? (
+                <KindChoice
+                  kind={kind}
+                  onChange={(next) => {
+                    setKind(next);
+                    setErrors((p) => ({ ...p, orgName: undefined, pan: undefined, firstName: undefined, middleName: undefined, lastName: undefined }));
+                  }}
+                />
+              ) : null}
+
+              {organisation ? (
+                <div className="step-enter mt-4 grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
+                  <TextField
+                    id="don-org"
+                    label="Name of the firm, company or trust"
+                    required
+                    autoComplete="organization"
+                    maxLength={100}
+                    hint="A proprietorship can use its trade name."
+                    wrapperClassName="col-span-2"
+                    value={orgName}
+                    onChange={(e) => {
+                      setOrgName(e.target.value);
+                      clearError("orgName");
+                    }}
+                    onBlur={() => orgName && setErrors((p) => ({ ...p, orgName: organisationNameError(orgName) || undefined }))}
+                    error={errors.orgName}
+                  />
+                </div>
+              ) : null}
+
               {namesShown ? (
                 <div className="step-enter mt-4">
                   <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
                     {NAME_FIELDS.map((f) =>
-                      registeredName ? (
+                      !namesEditable && registeredName ? (
                         <TextField
                           key={f.key}
                           id={f.id}
@@ -547,7 +732,7 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
                       ),
                     )}
                   </div>
-                  {registeredName ? (
+                  {!namesEditable && registeredName ? (
                     <p className="mt-2 text-sm text-ink-muted">
                       These are the details registered to this number. Not you? Use your own mobile number, or call us
                       on{" "}
@@ -567,15 +752,16 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
                 <div className="step-enter mt-4 grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
                   <TextField
                     id="don-pan"
-                    label="PAN"
+                    label={organisation ? "PAN of the firm, company or trust" : "PAN"}
                     required
-                    wrapperClassName="col-span-2 sm:col-span-1"
+                    hint={organisation ? "For a proprietorship, the proprietor's own PAN." : undefined}
+                    wrapperClassName={organisation ? "col-span-2" : "col-span-2 sm:col-span-1"}
                     value={pan}
                     onChange={(e) => {
                       setPan(cleanPan(e.target.value));
                       clearError("pan");
                     }}
-                    onBlur={() => pan.length === 10 && setErrors((p) => ({ ...p, pan: panError(pan) || undefined }))}
+                    onBlur={() => pan.length === 10 && setErrors((p) => ({ ...p, pan: panError(pan) || panKindError(pan) || undefined }))}
                     placeholder="ABCDE1234F"
                     maxLength={10}
                     autoComplete="off"
@@ -594,11 +780,18 @@ export function DonateForm({ initial }: { initial: DonateFormInitial }) {
                   className="step-enter mt-3 flex gap-2.5 rounded-xl bg-marigold-soft/50 px-3.5 py-2.5 text-sm leading-relaxed text-ink ring-1 ring-marigold/50"
                 >
                   <IdCard className="mt-0.5 size-4 shrink-0 text-crimson-deep" aria-hidden />
-                  <span>
-                    <span className="font-semibold">PAN needed:</span> with this gift, your donations in this financial
-                    year ({fyLabel}) come to <Rupees amount={threshold} /> or more, so please provide your PAN — it's
-                    required under government guidelines.
-                  </span>
+                  {organisation ? (
+                    <span>
+                      <span className="font-semibold">PAN needed:</span> please give the PAN of the firm, company or trust
+                      — it goes on its 80G receipt.
+                    </span>
+                  ) : (
+                    <span>
+                      <span className="font-semibold">PAN needed:</span> with this gift, your donations in this financial
+                      year ({fyLabel}) come to <Rupees amount={threshold} /> or more, so please provide your PAN — it's
+                      required under government guidelines.
+                    </span>
+                  )}
                 </p>
               ) : null}
 
@@ -829,6 +1022,131 @@ function GroupLabel({
   );
 }
 
+/**
+ * The Donor IDs on this number — a person and their proprietorship, a family, a firm… — to choose which
+ * one gives, or another, new one. Shows only what the public status check gives: name, Donor ID, kind
+ * and masked PAN.
+ */
+function AccountPicker({
+  accounts,
+  pending,
+  value,
+  onChange,
+  error,
+}: {
+  accounts: DonorAccount[];
+  pending: { name: string | null }[];
+  value: string;
+  onChange: (value: string) => void;
+  error?: string;
+}) {
+  const card = (on: boolean) =>
+    cn(
+      "flex min-h-11 cursor-pointer items-start gap-3 rounded-xl p-3 ring-inset transition-colors",
+      "has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-crimson",
+      on ? "bg-ink/[0.04] ring-2 ring-ink" : "bg-white ring-1 ring-ink/20 hover:ring-ink/45",
+    );
+  const waiting = pending.map((p) => titleCase(p.name)).filter(Boolean);
+  return (
+    <fieldset className="step-enter mt-4 min-w-0" {...describedBy("don-account", { error, hint: true })}>
+      <legend className="font-sans text-[0.95rem] leading-tight font-semibold text-ink">
+        Who is giving?
+        <span className="ml-0.5 text-crimson" aria-hidden>
+          *
+        </span>
+      </legend>
+      <p id="don-account-hint" className="mt-1 text-sm text-ink-muted">
+        {accounts.length > 1 ? `This number has ${accounts.length} Donor IDs. ` : ""}The gift and its receipt are in the
+        name you choose.
+      </p>
+      <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+        {accounts.map((a, i) => {
+          const Icon = a.type === "non_individual" ? Building2 : UserRound;
+          return (
+            <label key={a.donor_id} className={card(value === a.donor_id)}>
+              <input
+                type="radio"
+                name="don-account"
+                id={i === 0 ? "don-account" : undefined}
+                value={a.donor_id}
+                checked={value === a.donor_id}
+                onChange={() => onChange(a.donor_id)}
+                className="mt-1 size-4 shrink-0 accent-crimson"
+              />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5 font-semibold text-ink">
+                  <Icon className="size-4 shrink-0 text-ink-muted" aria-hidden />
+                  <span className="truncate">{titleCase(a.name) || a.donor_id}</span>
+                </span>
+                <span className="block text-sm text-ink-muted">
+                  <span className="tabular">{a.donor_id}</span>
+                  {a.type === "check" ? "" : ` · ${a.type_label}`}
+                  {a.pan ? ` · PAN ${a.pan}` : ""}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+        <label className={card(value === NEW_ACCOUNT)}>
+          <input
+            type="radio"
+            name="don-account"
+            value={NEW_ACCOUNT}
+            checked={value === NEW_ACCOUNT}
+            onChange={() => onChange(NEW_ACCOUNT)}
+            className="mt-1 size-4 shrink-0 accent-crimson"
+          />
+          <span className="min-w-0">
+            <span className="flex items-center gap-1.5 font-semibold text-ink">
+              <Plus className="size-4 shrink-0 text-ink-muted" aria-hidden />
+              Someone else on this number
+            </span>
+            <span className="block text-sm text-ink-muted">A firm, company or trust, or someone in the family — with a new Donor ID.</span>
+          </span>
+        </label>
+      </div>
+      {waiting.length ? (
+        <p className="mt-2 text-sm text-ink-muted">Registered a moment ago, Donor ID on its way: {waiting.join(", ")}.</p>
+      ) : null}
+      {error ? (
+        <p id={errorId("don-account")} className="mt-1.5 text-sm font-medium text-crimson">
+          {error}
+        </p>
+      ) : null}
+    </fieldset>
+  );
+}
+
+/** Who a new Donor ID is for: a person, or a firm, company or trust (a proprietorship too). */
+function KindChoice({ kind, onChange }: { kind: Kind; onChange: (kind: Kind) => void }) {
+  const options = [
+    { value: "person", label: "A person", Icon: UserRound },
+    { value: "organisation", label: "A firm, company or trust", Icon: Building2 },
+  ] as const;
+  return (
+    <div role="radiogroup" aria-labelledby="kind-label" className="step-enter mt-4">
+      <GroupLabel id="kind-label" required={false}>
+        Giving as
+      </GroupLabel>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {options.map(({ value, label, Icon }) => (
+          <label
+            key={value}
+            className={cn(
+              pill(kind === value),
+              "gap-2 has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-crimson",
+            )}
+          >
+            <input type="radio" name="don-kind" value={value} checked={kind === value} onChange={() => onChange(value)} className="sr-only" />
+            <Icon className="size-4" aria-hidden />
+            {label}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function MobileStatus({ check }: { check: ReturnType<typeof useDonorStatus>["check"] }) {
   let icon: ReactNode;
   let text: string;
@@ -843,7 +1161,11 @@ function MobileStatus({ check }: { check: ReturnType<typeof useDonorStatus>["che
     text = "Checking this number…";
   } else if (check.status.registered) {
     icon = <CircleCheck className="size-4 text-success" aria-hidden />;
-    text = "Welcome back — we've found your Donor ID. We'll add this gift to it.";
+    const n = check.status.accounts?.length ?? 1;
+    text =
+      n > 1
+        ? `Welcome back — this number has ${n} Donor IDs. Choose who is giving below.`
+        : "Welcome back — we've found your Donor ID. We'll add this gift to it.";
     // An API without `name` runs older backend code: the names can't be shown. Say so in dev.
     if (import.meta.env.DEV && !("name" in check.status)) {
       text += ` [dev: ${API_BASE_URL} answers get_donor_status_by_mobile without "name" — it runs older sarvam_donation_management code. Deploy the current donor_by_mobile_helpers.js, get_donor_status_by_mobile.js and register_donor_by_mobile.js.]`;

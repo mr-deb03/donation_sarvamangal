@@ -6,6 +6,9 @@
  *
  * Try:  9876543210 — returning donor, ₹600 given this year, no PAN (₹400 more asks for PAN; ₹399 doesn't)
  *       9811111111 — returning donor with PAN on file (never asked)
+ *       9822222222 — three Donor IDs: a person, their proprietorship (same PAN) and a family member
+ *                    with no PAN (₹400 more asks her for one) — choose who gives, or add another
+ *       9833333333 — a trust
  *       any other  — new donor (Donor ID issued ~3 s after registering, like the scheduler)
  *
  * Like the real API: a PAN given with a donation stays on it and reaches the donor only when
@@ -18,10 +21,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 
 import { INDIA_PLACES } from "../src/lib/india-places";
-import { handleAdmin, type MockReceipt } from "./mock-admin";
+import { maskPan, panType } from "../src/lib/pan";
+import { handleAdmin, type MockDonation, type MockReceipt } from "./mock-admin";
 import { INDIAN_STATES } from "../src/lib/reference";
 
-const PAN_REQUIRED_FROM = 1000;const MOBILE_RE = /^[6-9]\d{9}$/;
+const PAN_REQUIRED_FROM = 1000;
+const MOBILE_RE = /^[6-9]\d{9}$/;
+const ORGANISATION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 .,&'()/-]{1,99}$/;
 const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const NAME_RE = /^[A-Za-z][A-Za-z .'-]{0,49}$/;
 
@@ -34,19 +40,9 @@ interface Donor {
   address: string;
   createdAt?: string;
 }
-interface Donation {
-  id: number;
-  donorId: string;
-  amount: number;
-  cause: string;
-  date: string;
-  status: "pending" | "success" | "failed";
-  /** PAN given with this donation — copied to the donor once paid (applyDonationPan). */
-  pan: string | null;
+/** A donation_online row. pan: given with it — copied to the donor once paid (applyDonationPan). */
+interface Donation extends MockDonation {
   accessKey?: string;
-  mode?: string;
-  easepayid?: string;
-  createdAt?: string;
 }
 
 /** helpers.nameParts on a full name: first word, last word, and whatever is between. */
@@ -66,19 +62,25 @@ function financialYear() {
 export function mockApi(): Plugin {
   let donorSeq = 1;
   let donationSeq = 1000;
-  const donors = new Map<string, Donor>();
-  const pendingRegs = new Map<string, { readyAt: number; name: string; address: string; createdAt: number }>();
+  // One mobile can have several Donor IDs (a person and their proprietorship, a family, a firm…).
+  const donors: Donor[] = [];
+  const pendingRegs: { mobile: string; readyAt: number; name: string; address: string; createdAt: number }[] = [];
   const donations = new Map<number, Donation>();
   const receipts: MockReceipt[] = [];
 
   const addDonor = (mobile: string, name: string, pan: string | null, address = "", createdAt = new Date().toISOString()) => {
     const donor = { donorId: `SET023A${String(donorSeq++).padStart(6, "0")}`, name: name.toLowerCase(), mobile, pan, address, createdAt };
-    donors.set(mobile, donor);
+    donors.push(donor);
     return donor;
   };
   const asha = addDonor("9876543210", "Asha K Rao", null);
   donations.set(donationSeq, { id: donationSeq++, donorId: asha.donorId, amount: 600, cause: "Health", date: today(), status: "success", pan: null });
   addDonor("9811111111", "Ravi S Iyer", "ABCPD1234F");
+  addDonor("9822222222", "Mahesh V Iyer", "ABCPI4321K", "21 Shivaji Nagar, Pune, Maharashtra, 411005");
+  addDonor("9822222222", "Iyer Traders", "ABCPI4321K", "Shop 3, Laxmi Road, Pune, Maharashtra, 411030");
+  const kavita = addDonor("9822222222", "Kavita M Iyer", null, "21 Shivaji Nagar, Pune, Maharashtra, 411005");
+  donations.set(donationSeq, { id: donationSeq++, donorId: kavita.donorId, amount: 600, cause: "Education", date: today(), status: "success", pan: null });
+  addDonor("9833333333", "Seva Foundation", "AAATS7777Q", "Seva Bhavan, Nashik, Maharashtra, 422001");
 
   // For the admin pages (/admin): more donors and a year of donations. Not Asha or Ravi — the
   // form's demo numbers keep their totals. Dates count from the start of this financial year.
@@ -121,25 +123,45 @@ export function mockApi(): Plugin {
     give(ramesh.donorId, day(-4, 15), 10000, "Stationary", "success", { mode: "cc" });
     receipts.push({ id: 2, donorId: ramesh.donorId, receiptNo: "R/2025/088", date: day(-4, 20), amount: 10000, purpose: "Stationary", mode: "Cheque", financialYear: "previous" });
   }
+  const donorsOf = (mobile: string) => donors.filter((d) => d.mobile === mobile);
+  /** helpers.panBelongsToAnotherDonor: this PAN on a donor with another mobile number. */
+  const panTaken = (pan: string, donor: Donor | null, mobile: string) => donors.some((d) => d !== donor && d.pan === pan && d.mobile !== mobile);
+  /** applyDonationPan: once paid, the donor gets the donation's PAN if they have none. */
+  const applyPan = (donation: Donation) => {
+    const donor = donors.find((d) => d.donorId === donation.donorId);
+    if (donor && !donor.pan && donation.pan && !panTaken(donation.pan, donor, donor.mobile)) donor.pan = donation.pan;
+  };
   const adminCtx = {
-    donors: () => [...donors.values()],
+    donors: () => donors,
     donations: () => [...donations.values()],
     receipts,
-    waitingRegistrations: () => [...pendingRegs.values()],
+    waitingRegistrations: () => pendingRegs,
     panRequiredFrom: PAN_REQUIRED_FROM,
+    /** The admin's bank transfer or cheque: a paid donation. */
+    record: (d: Omit<MockDonation, "id">) => {
+      const id = donationSeq++;
+      const donation = { ...d, id };
+      donations.set(id, donation);
+      applyPan(donation);
+      return id;
+    },
+    cancel: (id: number) => donations.delete(id),
+    panTaken,
   };
 
   /** The scheduler: registrations become donors after a few seconds. */
   const runScheduler = () => {
-    for (const [mobile, reg] of pendingRegs) {
+    for (const reg of [...pendingRegs]) {
       if (reg.readyAt <= Date.now()) {
-        addDonor(mobile, reg.name, null, reg.address);
-        pendingRegs.delete(mobile);
+        addDonor(reg.mobile, reg.name, null, reg.address);
+        pendingRegs.splice(pendingRegs.indexOf(reg), 1);
       }
     }
   };
-  const findDonor = (mobile: string, pan: string | null) =>
-    donors.get(mobile) ?? (pan ? [...donors.values()].find((d) => d.pan === pan) : undefined);
+  const findDonor = (mobile: string, pan: string | null, donorId?: string) =>
+    donorId
+      ? donorsOf(mobile).find((d) => d.donorId === donorId.toUpperCase())
+      : (donorsOf(mobile)[0] ?? (pan ? donors.find((d) => d.pan === pan) : undefined));
   const fyTotal = (donorId: string) =>
     [...donations.values()]
       .filter((d) => d.donorId === donorId && d.status === "success" && d.date >= financialYear().start)
@@ -181,31 +203,58 @@ export function mockApi(): Plugin {
       if (amountParam && (!Number.isInteger(amount) || amount < 1 || amount > 9999999)) {
         return send(res, 400, null, "INVALID_AMOUNT", "Enter an amount in whole rupees");
       }
-      const donor = donors.get(mobile);
-      const pending = donor ? undefined : pendingRegs.get(mobile);
+      const mine = donorsOf(mobile);
+      const donor = mine[0];
+      const waiting = pendingRegs.filter((r) => r.mobile === mobile);
       return send(res, 200, {
         registered: !!donor,
-        registration_pending: !!pending,
-        // helpers.nameParts: the registered name, for the form to prefill read-only.
-        name: nameParts(donor?.name ?? pending?.name ?? ""),
+        registration_pending: !donor && waiting.length > 0,
+        // helpers.nameParts: the first Donor ID's name (or its pending registration's), for older apps.
+        name: nameParts(donor?.name ?? waiting[0]?.name ?? ""),
         pan_required: amountParam ? panRequired(donor, amount) : null,
+        accounts: mine.map((d) => ({
+          donor_id: d.donorId,
+          name: d.name,
+          type: panType(d.pan).group,
+          type_label: panType(d.pan).label,
+          pan: maskPan(d.pan),
+          pan_required: amountParam ? panRequired(d, amount) : null,
+        })),
+        pending_accounts: donor ? waiting.map((r) => ({ name: r.name })) : [],
         financial_year: financialYear().label,
         pan_required_from: PAN_REQUIRED_FROM,
       });
     }
 
     if (req.method === "POST" && path === "/donor/api/v1/register_donor_by_mobile") {
-      const [first, middle, last] = [str("first_name"), str("middle_name"), str("last_name")];
+      const organisation = body.account_kind === "organisation";
+      const newAccount = body.new_account === true;
       const mobile = str("mobile");
       const pan = str("pan_no").toUpperCase() || null;
-      if (![first, middle, last].every((n) => NAME_RE.test(n))) {
-        return send(res, 400, null, "INVALID_NAME", "First name, middle name and surname are required, and names can use letters only");
+      const names = organisation ? [str("organisation_name").replace(/\s+/g, " ")] : [str("first_name"), str("middle_name"), str("last_name")];
+      if (organisation ? !ORGANISATION_NAME_RE.test(names[0]) : !names.every((n) => NAME_RE.test(n))) {
+        return send(res, 400, null, "INVALID_NAME", organisation ? "Enter the name of the firm, company or trust" : "First name, middle name and surname are required, and names can use letters only");
       }
-      const names = [first, middle, last];
+      const name = names.join(" ");
       if (!MOBILE_RE.test(mobile)) return send(res, 400, null, "INVALID_MOBILE", "Enter a valid 10-digit mobile number");
       if (pan && !PAN_RE.test(pan)) return send(res, 400, null, "INVALID_PAN", "PAN must be in the format ABCDE1234F");
-      if (findDonor(mobile, pan)) return send(res, 200, { status: "registered" });
-      if (pendingRegs.has(mobile)) return send(res, 200, { status: "pending" });
+      if (organisation && !pan) return send(res, 400, null, "PAN_REQUIRED", "The PAN of the firm, company or trust is required");
+      if (!organisation && pan && panType(pan).group === "non_individual") return send(res, 400, null, "PAN_NOT_A_PERSON", "This PAN belongs to a firm, company or trust, not a person");
+      const same = (a: string) => a.trim().replace(/\s+/g, " ").toLowerCase() === name.toLowerCase();
+      const mine = donorsOf(mobile);
+      const waiting = pendingRegs.filter((r) => r.mobile === mobile);
+      if (newAccount && mine.length) {
+        const existing = mine.find((d) => same(d.name));
+        if (existing) return send(res, 200, { status: "registered", donor_id: existing.donorId });
+        if (mine.length >= 10) return send(res, 409, null, "TOO_MANY_ACCOUNTS", "A mobile number can have at most 10 Donor IDs");
+        if (waiting.some((r) => same(r.name))) return send(res, 200, { status: "pending" });
+        if (waiting.length) return send(res, 409, null, "ACCOUNT_PENDING", "Another account on this number was registered a moment ago");
+        if (pan && panTaken(pan, null, mobile)) return send(res, 409, null, "PAN_BELONGS_TO_ANOTHER_DONOR", "This PAN is registered with a different mobile number");
+      } else {
+        const found = findDonor(mobile, pan);
+        if (found) return send(res, 200, { status: "registered", donor_id: found.donorId });
+        if (waiting.length) return send(res, 200, { status: "pending" });
+      }
       // helpers.normaliseAddress: a new donor's address line, city, state and pincode, all required;
       // donors.address = "<address>, <city>, <state>, <pincode>", at most 255 characters.
       const [line, city, state, pincode] = ["address", "city", "state", "pincode"].map((f) => str(f).replace(/\s+/g, " "));
@@ -226,7 +275,7 @@ export function mockApi(): Plugin {
         return send(res, 400, null, "INVALID_ADDRESS", "The address is too long — please keep it to 255 characters in all");
       }
       // The PAN only finds an existing donor; it isn't stored with a new registration.
-      pendingRegs.set(mobile, { readyAt: Date.now() + 3000, name: names.join(" "), address, createdAt: Date.now() });
+      pendingRegs.push({ mobile, readyAt: Date.now() + 3000, name, address, createdAt: Date.now() });
       return send(res, 200, { status: "pending" });
     }
 
@@ -237,11 +286,12 @@ export function mockApi(): Plugin {
       if (!MOBILE_RE.test(mobile)) return send(res, 400, null, "INVALID_MOBILE", "Enter a valid 10-digit mobile number");
       if (!Number.isInteger(amount) || amount < 1 || amount > 9999999) return send(res, 400, null, "INVALID_AMOUNT", "Enter an amount in whole rupees");
       if (pan && !PAN_RE.test(pan)) return send(res, 400, null, "INVALID_PAN", "PAN must be in the format ABCDE1234F");
-      const donor = findDonor(mobile, pan);
+      const donorId = str("donor_id");
+      const donor = findDonor(mobile, donorId ? null : pan, donorId || undefined);
       if (!donor) return send(res, 404, null, "DONOR_NOT_FOUND", "No Donor ID for this mobile number yet");
       if (panRequired(donor, amount) && !pan) return send(res, 400, { pan_required: true, financial_year: financialYear().label }, "PAN_REQUIRED", "PAN is required");
       const carriedPan = pan && !donor.pan ? pan : null;
-      if (carriedPan && [...donors.values()].some((d) => d !== donor && d.pan === carriedPan)) {
+      if (carriedPan && panTaken(carriedPan, donor, mobile)) {
         return send(res, 409, null, "PAN_BELONGS_TO_ANOTHER_DONOR", "This PAN is registered with a different mobile number");
       }
       const id = donationSeq++;
@@ -264,11 +314,7 @@ export function mockApi(): Plugin {
       const donation = [...donations.values()].find((d) => d.accessKey === str("access_key"));
       if (donation && str("status") === "success") {
         Object.assign(donation, { status: "success", mode: "upi", easepayid: `E${Date.now()}` });
-        // applyDonationPan: now it's paid, the donor gets the donation's PAN if they have none.
-        const donor = [...donors.values()].find((d) => d.donorId === donation.donorId);
-        if (donor && !donor.pan && donation.pan && ![...donors.values()].some((d) => d !== donor && d.pan === donation.pan)) {
-          donor.pan = donation.pan;
-        }
+        applyPan(donation);
       }
       return send(res, 200, null);
     }
@@ -284,13 +330,13 @@ export function mockApi(): Plugin {
     if (m) {
       const d = donations.get(Number(m[1]));
       if (!d) return send(res, 404, null, "DONATION_NOT_FOUND", "Record not found");
-      const donor = [...donors.values()].find((x) => x.donorId === d.donorId);
+      const donor = donors.find((x) => x.donorId === d.donorId);
       return send(res, 200, {
         id: d.id,
         donor_id: d.donorId,
         donor_name: donor?.name ?? null,
         txn_id: `MOCK/${d.id}`,
-        merchant_txn_id: d.easepayid ?? null,
+        merchant_txn_id: d.easepayid ?? d.reference ?? null,
         request_date: d.date,
         txn_amount: String(d.amount),
         final_amt: null,

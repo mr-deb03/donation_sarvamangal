@@ -1,8 +1,9 @@
 /**
- * /admin/donors/:donorId — one donor: profile, totals, online donations (each paid one with the trust's receipt,
- * receipt-pdf.ts) and the receipts issued in the old admin panel.
+ * /admin/donors/:donorId — one donor: profile, type (by PAN), the other Donor IDs on their mobile, totals, their
+ * donations in this app — online, and bank transfers and cheques entered here ("Record a donation") — each paid
+ * one with the trust's receipt (receipt-pdf.ts), and the receipts issued in the old admin panel.
  */
-import { ArrowLeft, ChevronRight, HandCoins, Mail, MessageCircle, Phone, ReceiptText, Wallet } from "lucide-react";
+import { ArrowLeft, ChevronRight, HandCoins, Mail, MessageCircle, Phone, Plus, ReceiptText, Wallet } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 
@@ -10,12 +11,14 @@ import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { paymentModeLabel } from "@/lib/format";
+import { panType } from "@/lib/pan";
 import { causeLabel } from "@/lib/reference";
 
-import { financialYearOf, mobileDigits, rupees, shortDate, td, tdNum, th, useAdminData } from "./admin-utils";
+import { enteredHere, financialYearOf, mobileDigits, rupees, shortDate, td, tdNum, th, useAdminData } from "./admin-utils";
 import { getDonor, type DonorDetail } from "./adminApi";
 import { DonationDrawer, ReceiptButton, type DonationLike } from "./DonationsPage";
-import { Avatar, Card, CopyButton, EmptyState, LoadError, Loading, StatTile, StatusBadge, TableWrap } from "./ui";
+import { RecordDonationDrawer } from "./RecordDonation";
+import { Avatar, Card, CopyButton, EmptyState, LoadError, Loading, PanTypeBadge, StatTile, StatusBadge, TableWrap } from "./ui";
 
 const action = "inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[0.95rem] font-semibold ring-1 ring-ink/15 ring-inset text-ink hover:bg-paper-2";
 
@@ -25,6 +28,7 @@ export function DonorPage() {
   const fy = financialYearOf();
   const [tab, setTab] = useState<"donations" | "receipts">("donations");
   const [open, setOpen] = useState<DonationLike | null>(null);
+  const [recording, setRecording] = useState(false);
 
   return (
     <>
@@ -36,18 +40,18 @@ export function DonorPage() {
       {!data && loading ? <Loading /> : null}
       {data ? (
         <div className="mt-3 space-y-6">
-          <Profile data={data} />
+          <Profile data={data} onRecord={() => setRecording(true)} />
 
           {data.pan_needed ? (
             <Alert tone="warning" title="PAN needed">
-              Their successful online donations this financial year come to {rupees(data.totals.fy_total)} — {rupees(data.pan_required_from)} or
+              Their paid donations in this app this financial year come to {rupees(data.totals.fy_total)} — {rupees(data.pan_required_from)} or
               more — and there's no PAN on file. They'll be asked for it with their next donation.
             </Alert>
           ) : null}
 
           <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3">
             <StatTile icon={HandCoins} tone="success" label={`This financial year (${fy.label})`} value={rupees(data.totals.fy_total)} />
-            <StatTile icon={Wallet} label="All online donations" value={rupees(data.totals.online_total)} note={`${data.totals.online_count} paid`} />
+            <StatTile icon={Wallet} label="All donations in this app" value={rupees(data.totals.online_total)} note={`${data.totals.online_count} paid`} />
             <StatTile
               icon={ReceiptText}
               label="Receipts issued"
@@ -57,20 +61,29 @@ export function DonorPage() {
           </div>
 
           <div className="grid gap-6 lg:grid-cols-3">
-            <Card title="Details" className="self-start">
-              <dl className="space-y-3 text-[0.95rem]">
-                <Detail label="Mobile" value={[data.donor.mobile, data.donor.mobile2].filter(Boolean).join(", ")} />
-                <Detail label="Email" value={data.donor.email} />
-                <Detail label="PAN" value={data.donor.pan_no} copy="PAN" />
-                <Detail label="Address" value={data.donor.address} />
-              </dl>
-            </Card>
+            <div className="space-y-6 self-start">
+              <Card title="Details">
+                <dl className="space-y-3 text-[0.95rem]">
+                  <Detail label="Mobile" value={[data.donor.mobile, data.donor.mobile2].filter(Boolean).join(", ")} />
+                  <Detail label="Email" value={data.donor.email} />
+                  <Detail label="PAN" value={data.donor.pan_no} copy="PAN" />
+                  <div>
+                    <dt className="text-sm font-semibold text-ink-muted">Type</dt>
+                    <dd className="mt-1">
+                      <PanTypeBadge type={data.donor.pan_type ?? panType(data.donor.pan_no)} />
+                    </dd>
+                  </div>
+                  <Detail label="Address" value={data.donor.address} />
+                </dl>
+              </Card>
+              {data.other_accounts?.length ? <OtherAccounts accounts={data.other_accounts} /> : null}
+            </div>
 
             <Card className="lg:col-span-2" flush>
               <div role="tablist" aria-label="Donor's records" className="flex gap-1 border-b border-line px-3 pt-3 sm:px-4">
                 {(
                   [
-                    ["donations", `Online donations (${data.donations.length})`],
+                    ["donations", `Donations (${data.donations.length})`],
                     ["receipts", `Old panel receipts (${data.receipts.length})`],
                   ] as const
                 ).map(([id, label]) => (
@@ -96,7 +109,7 @@ export function DonorPage() {
                   data.donations.length ? (
                     <TableWrap busy={loading}>
                       <table className="min-w-full text-[0.95rem]">
-                        <caption className="sr-only">Online donations</caption>
+                        <caption className="sr-only">Donations in this app</caption>
                         <thead className="bg-paper-2/70">
                           <tr className="border-b border-line">
                             <th className={cn(th, "pl-6")}>Date</th>
@@ -121,6 +134,7 @@ export function DonorPage() {
                                 <td className={tdNum}>
                                   <span className="font-semibold text-ink">{rupees(d.amount)}</span>
                                   {d.mode ? <span className="block text-sm whitespace-nowrap text-ink-muted">{paymentModeLabel(d.mode)}</span> : null}
+                                  {enteredHere(d) ? <span className="block text-sm whitespace-nowrap text-ink-muted">Entered here</span> : null}
                                 </td>
                                 <td className={td}>
                                   <StatusBadge status={d.status} />
@@ -140,7 +154,9 @@ export function DonorPage() {
                       </table>
                     </TableWrap>
                   ) : (
-                    <EmptyState icon={HandCoins} title="No online donations yet" />
+                    <EmptyState icon={HandCoins} title="No donations in this app yet">
+                      Paid straight to the bank or by cheque? Record it with “Record a donation”, above.
+                    </EmptyState>
                   )
                 ) : data.receipts.length ? (
                   <TableWrap>
@@ -175,7 +191,7 @@ export function DonorPage() {
                   </TableWrap>
                 ) : (
                   <EmptyState icon={ReceiptText} title="No receipts from the old panel">
-                    Receipts for online donations are in the Online donations tab: Receipt, next to each paid one.
+                    Receipts for donations in this app are in the Donations tab: Receipt, next to each paid one.
                   </EmptyState>
                 )}
               </div>
@@ -189,7 +205,16 @@ export function DonorPage() {
         donor={data?.donor}
         onClose={() => setOpen(null)}
         onChanged={reload}
+        onCancelled={() => (setOpen(null), reload())}
       />
+      {data ? (
+        <RecordDonationDrawer
+          open={recording}
+          onClose={() => setRecording(false)}
+          donor={{ ...data.donor, fy_total: data.totals.fy_total }}
+          onRecorded={reload}
+        />
+      ) : null}
     </>
   );
 }
@@ -204,7 +229,31 @@ function oldPanelReceipt(d: DonorDetail["donations"][number], receipts: DonorDet
   return receipts.find((r) => r.receipt_no && r.transaction_no && refs.includes(r.transaction_no.trim().toLowerCase())) ?? null;
 }
 
-function Profile({ data }: { data: DonorDetail }) {
+/** The other Donor IDs with this donor's mobile: a person and their proprietorship, a family, a firm. */
+function OtherAccounts({ accounts }: { accounts: NonNullable<DonorDetail["other_accounts"]> }) {
+  return (
+    <Card title="Other Donor IDs on this mobile" flush>
+      <ul className="divide-y divide-line border-t border-line">
+        {accounts.map((a) => (
+          <li key={a.donor_id}>
+            <Link to={`/admin/donors/${encodeURIComponent(a.donor_id)}`} className="flex items-center gap-3 px-5 py-3 hover:bg-paper-2 sm:px-6">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold text-ink">{a.name || a.donor_id}</span>
+                <span className="block text-sm text-ink-muted">
+                  <span className="tabular-nums">{a.donor_id}</span> · {a.pan_type.label}
+                  {a.same_pan ? " · same PAN" : ""}
+                </span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-ink-muted" aria-hidden />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function Profile({ data, onRecord }: { data: DonorDetail; onRecord: () => void }) {
   const d = data.donor;
   const mobile = mobileDigits(d.mobile);
   return (
@@ -223,6 +272,10 @@ function Profile({ data }: { data: DonorDetail }) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={onRecord}>
+            <Plus aria-hidden />
+            Record a donation
+          </Button>
           {mobile ? (
             <>
               <a href={`tel:+91${mobile}`} className={action}>

@@ -6,6 +6,8 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 
+import { panType } from "../src/lib/pan";
+
 export interface MockDonor {
   donorId: string;
   name: string;
@@ -25,6 +27,10 @@ export interface MockDonation {
   mode?: string;
   easepayid?: string;
   createdAt?: string;
+  /** "admin": a bank transfer or cheque the admin entered (its UTR / cheque no. in `reference`). */
+  source?: "admin";
+  reference?: string;
+  remarks?: string | null;
 }
 export interface MockReceipt {
   id: number;
@@ -43,6 +49,9 @@ interface Ctx {
   receipts: MockReceipt[];
   waitingRegistrations: () => { createdAt: number }[];
   panRequiredFrom: number;
+  record: (d: Omit<MockDonation, "id">) => number;
+  cancel: (id: number) => void;
+  panTaken: (pan: string, donor: MockDonor | null, mobile: string) => boolean;
 }
 type Send = (code: number, data: unknown, errorCode?: string | 0, error?: string | null) => void;
 
@@ -178,9 +187,11 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
       cause: causeOf(d),
       mode: d.mode ?? null,
       txn_id: paid(d) ? `MOCK/${d.id}` : null,
-      easebuzz_id: d.easepayid ?? null,
+      easebuzz_id: d.easepayid ?? d.reference ?? null,
       pan_given: d.pan,
-      order_id: orderId(d),
+      order_id: d.source === "admin" ? null : orderId(d),
+      source: d.source ?? ("online" as const),
+      remarks: d.remarks ?? null,
     };
   };
 
@@ -212,6 +223,9 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
       ),
     };
     const online = byStatus("success");
+    // The API's tally also counts a whole year's online donations by receipt year; the demo has no such moves.
+    const entered = inRange.filter((d) => paid(d) && d.source === "admin");
+    Object.assign(receipts, { online: { ...online, paid: online, paid_entered_by_admin: { count: entered.length, amount: sum(entered) } } });
     const stuck = donations.filter((d) => d.status === "pending" && Date.now() - Date.parse(d.createdAt ?? new Date().toISOString()) > 30 * 60_000);
     const waiting = ctx.waitingRegistrations();
     send(200, {
@@ -254,7 +268,8 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
       if (q.get("max") && d.amount > Number(q.get("max"))) return false;
       if (q.get("pan") === "given" && !d.pan) return false;
       if (q.get("pan") === "none" && d.pan) return false;
-      if (text && !matches(text, donor?.name, d.donorId, orderId(d), d.easepayid, paid(d) ? `MOCK/${d.id}` : "") && !mobileMatches(text, donor?.mobile ?? "")) return false;
+      if (q.get("source") && (d.source ?? "online") !== q.get("source")) return false;
+      if (text && !matches(text, donor?.name, d.donorId, orderId(d), d.easepayid, d.reference, paid(d) ? `MOCK/${d.id}` : "") && !mobileMatches(text, donor?.mobile ?? "")) return false;
       return true;
     });
     const sorts: Record<string, (a: MockDonation, b: MockDonation) => number> = {
@@ -269,6 +284,57 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
       totals: { count: list.length, amount: sum(list), success_amount: sum(list.filter(paid)) },
       causes: [...new Set(donations.map(causeOf))].sort(),
     });
+    return true;
+  }
+
+  // admin_record_donation.js: a bank transfer or cheque, saved as a paid donation.
+  if (req.method === "POST" && route === "/donations") {
+    const donor = donorOf(String(body.donor_id ?? "").trim().toUpperCase());
+    const amount = Number(body.amount);
+    const date = String(body.date ?? "");
+    const mode = String(body.mode ?? "");
+    const reference = String(body.reference ?? "").replace(/\s+/g, "").toUpperCase();
+    const pan = String(body.pan_no ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase() || null;
+    const refName = mode === "cheque" ? "cheque no." : "UTR";
+    if (!donor) return send(404, null, "DONOR_NOT_FOUND", "No donor with this Donor ID"), true;
+    if (!Number.isInteger(amount) || amount < 1 || amount > 9999999) return send(400, null, "INVALID_AMOUNT", "Enter the amount in whole rupees"), true;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today() || date < "2023-04-01") return send(400, null, "INVALID_DATE", "Enter the date the money was received"), true;
+    if (!["bank_transfer", "cheque"].includes(mode)) return send(400, null, "INVALID_MODE", "Choose bank transfer or cheque"), true;
+    if (!/^[A-Z0-9/-]{4,30}$/.test(reference)) return send(400, null, "INVALID_REFERENCE", `Enter the ${refName}: 4 to 30 letters and digits`), true;
+    if (pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) return send(400, null, "INVALID_PAN", "PAN must be in the format ABCDE1234F"), true;
+    const norm = (x: string | null | undefined) => (x ?? "").toLowerCase().replace(/\s+/g, "");
+    const same = donations.find(
+      (d) => paid(d) && (mode === "cheque" ? d.mode === "cheque" && d.donorId === donor.donorId && norm(d.reference) === norm(reference) : norm(d.reference ?? d.easepayid) === norm(reference)),
+    );
+    if (same) return send(409, null, "DUPLICATE_REFERENCE", `Donation no. ${same.id} (Rs. ${same.amount}, ${same.date}) already has this ${refName}. It's recorded already.`), true;
+    const receipt = ctx.receipts.find((r) => norm(r.transactionNo) === norm(reference) && (mode !== "cheque" || r.donorId === donor.donorId));
+    if (receipt && body.allow_receipted !== true) {
+      return send(409, null, "ALREADY_RECEIPTED", `The old admin panel has receipt no. ${receipt.receiptNo} with this ${refName} (Rs. ${receipt.amount}, ${receipt.date}, ${receipt.donorId}, FIN. YEAR ${receipt.financialYear}).`), true;
+    }
+    if (pan && donor.pan && pan !== donor.pan) return send(409, null, "PAN_DIFFERS", `This donor has a different PAN on file (${donor.pan}). Leave PAN empty, or choose the right donor.`), true;
+    if (pan && !donor.pan && ctx.panTaken(pan, donor, donor.mobile)) return send(409, null, "PAN_BELONGS_TO_ANOTHER_DONOR", "This PAN is on a donor with a different mobile number"), true;
+    const cause = String(body.purpose_of_donation ?? "").trim() || "General Donation";
+    const id = ctx.record({
+      donorId: donor.donorId, amount, cause, date, status: "success", pan: pan && !donor.pan ? pan : null, mode, source: "admin", reference,
+      remarks: String(body.note ?? "").trim() || null, createdAt: new Date().toISOString(),
+    });
+    const [y, m] = date.split("-").map(Number);
+    const start = m >= 4 ? y : y - 1;
+    const total = sum(donations.concat(ctx.donations().filter((d) => d.id === id)).filter((d) => d.donorId === donor.donorId && paid(d) && d.date >= `${start}-04-01` && d.date <= `${start + 1}-03-31`));
+    send(201, {
+      id, donor_id: donor.donorId, date, amount, cause, mode, reference,
+      pan_needed: !donor.pan && total >= ctx.panRequiredFrom,
+      financial_year: `${start}-${String((start + 1) % 100).padStart(2, "0")}`, fy_total: total,
+    });
+    return true;
+  }
+
+  const cancel = route.match(/^\/donations\/(\d+)\/cancel$/);
+  if (req.method === "POST" && cancel) {
+    const d = donations.find((x) => x.id === Number(cancel[1]));
+    if (!d || d.source !== "admin") return send(404, null, "NOT_AN_ADMIN_ENTRY", "Only a bank transfer or cheque entered here can be cancelled"), true;
+    ctx.cancel(d.id);
+    send(200, { id: d.id });
     return true;
   }
 
@@ -297,7 +363,10 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
       if (q.get("gave") === "never" && donations.some((x) => x.donorId === d.donorId && paid(x))) return false;
       return true;
     });
-    const rows = list.map((d) => {
+    const types = { individual: 0, non_individual: 0, check: 0 };
+    for (const d of list) types[panType(d.pan).group] += 1;
+    const typed = q.get("type") ? list.filter((d) => panType(d.pan).group === q.get("type")) : list;
+    const rows = typed.map((d) => {
       const mine = donations.filter((x) => x.donorId === d.donorId && paid(x));
       return {
         donor_id: d.donorId,
@@ -312,6 +381,8 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
         fy_total: fyTotal(d.donorId),
         last_donation: mine.map((x) => x.date).sort().at(-1) ?? null,
         pan_needed: panNeeded(d),
+        pan_type: panType(d.pan),
+        accounts_on_mobile: donors.filter((o) => o.mobile === d.mobile).length,
       };
     });
     const sorts: Record<string, (a: (typeof rows)[number], b: (typeof rows)[number]) => number> = {
@@ -321,7 +392,7 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
       last_donation_desc: (a, b) => (b.last_donation ?? "").localeCompare(a.last_donation ?? ""),
     };
     rows.sort(sorts[q.get("sort") ?? ""] ?? ((a, b) => (b.registered_on ?? "").localeCompare(a.registered_on ?? "") || b.donor_id.localeCompare(a.donor_id)));
-    send(200, { ...page(rows, q), total: rows.length, financial_year: fy, pan_required_from: ctx.panRequiredFrom });
+    send(200, { ...page(rows, q), total: rows.length, financial_year: fy, pan_required_from: ctx.panRequiredFrom, types });
     return true;
   }
 
@@ -345,10 +416,14 @@ export function handleAdmin(ctx: Ctx, req: IncomingMessage, path: string, url: U
         pan_no: d.pan,
         address: d.address || null,
         registered_on: (d.createdAt ?? today()).slice(0, 10),
+        pan_type: panType(d.pan),
       },
+      other_accounts: donors
+        .filter((o) => o !== d && o.mobile === d.mobile)
+        .map((o) => ({ donor_id: o.donorId, name: titleCase(o.name), pan_type: panType(o.pan), same_pan: !!o.pan && o.pan === d.pan })),
       donations: mine.map(({ donorId: _donorId, ...x }) => {
         const r = row({ donorId: _donorId, ...x });
-        return { id: r.id, date: r.date, amount: r.amount, status: r.status, cause: r.cause, mode: r.mode, txn_id: r.txn_id, easebuzz_id: r.easebuzz_id, pan_given: r.pan_given, order_id: r.order_id };
+        return { id: r.id, date: r.date, amount: r.amount, status: r.status, cause: r.cause, mode: r.mode, txn_id: r.txn_id, easebuzz_id: r.easebuzz_id, pan_given: r.pan_given, order_id: r.order_id, source: r.source, remarks: r.remarks };
       }),
       receipts: receipts.map((r) => ({
         id: r.id,

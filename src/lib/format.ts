@@ -47,10 +47,15 @@ export function toAmount(v: string | number | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** Easebuzz's payment mode codes (stored lower-case by the API's webhook) → words. */
+/**
+ * Easebuzz's payment mode codes (stored lower-case by the API's webhook) → words; and the two the
+ * admin enters for money paid straight to the trust: bank_transfer and cheque.
+ */
 export function paymentModeLabel(mode: string | null | undefined): string {
   const m = (mode ?? "").trim().toLowerCase();
   const labels: Record<string, string> = {
+    bank_transfer: "Bank transfer",
+    cheque: "Cheque",
     upi: "UPI",
     nb: "Net banking",
     cc: "Credit card",

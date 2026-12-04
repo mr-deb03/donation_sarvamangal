@@ -27,6 +27,21 @@ export function nameError(value: string, what: string): string {
   return "";
 }
 
+/**
+ * A firm's, company's or trust's name — as the API's cleanOrganisationName: letters, digits and
+ * . , & ' ( ) / - ; at least two letters; up to 100 characters.
+ */
+export const ORGANISATION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 .,&'()/-]{1,99}$/;
+
+export function organisationNameError(value: string): string {
+  const v = value.trim().replace(/\s+/g, " ");
+  if (!v) return "Enter the name of the firm, company or trust.";
+  if (!ORGANISATION_NAME_RE.test(v) || (v.match(/[A-Za-z]/g) ?? []).length < 2) {
+    return "Use letters, numbers and . , & ' ( ) / - only.";
+  }
+  return "";
+}
+
 export function mobileError(value: string): string {
   if (!value) return "Enter your mobile number.";
   if (!MOBILE_RE.test(value)) return "Enter a 10-digit Indian mobile number (starting 6, 7, 8 or 9).";

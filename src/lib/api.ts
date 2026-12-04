@@ -11,9 +11,10 @@
 import { API_BASE_URL } from "@/config";
 
 /**
- * GET /donor/api/v1/get_donor_status_by_mobile/ — nothing personal: no name, PAN, Donor ID
- * or how much they've given (anyone can call it with any number). Asked with an amount, it
- * says whether that gift needs a PAN; creating the donation still enforces it (PAN_REQUIRED).
+ * GET /donor/api/v1/get_donor_status_by_mobile/ — anyone can call it with any number, so it says
+ * little: the names and Donor IDs on the number, each one's kind and masked PAN; never a full PAN,
+ * address or how much they've given. Asked with an amount, it says whether that gift needs a PAN;
+ * creating the donation still enforces it (PAN_REQUIRED).
  */
 export interface DonorStatus {
   registered: boolean;
@@ -34,6 +35,29 @@ export interface DonorStatus {
   financial_year: string;
   /** ₹ — the public rule: PAN is needed once a donor's gifts this financial year reach this (or more). */
   pan_required_from: number;
+  /**
+   * Every Donor ID registered with this number, oldest first (Dec 2026): a person and their
+   * proprietorship, a family, a firm, company or trust can share one. The donor chooses which gives.
+   * `name` and `pan_required` above are the first one's. Absent from an older API.
+   */
+  accounts?: DonorAccount[];
+  /** Accounts on this number registered a moment ago, still waiting for their Donor ID. */
+  pending_accounts?: { name: string | null }[];
+}
+
+/** One Donor ID on a mobile number, as the public status check shows it — nothing more personal. */
+export interface DonorAccount {
+  donor_id: string;
+  /** As registered ("Ramesh Kumar Shah", "Shah Traders"); older records are lower case. */
+  name: string | null;
+  /** By the PAN's 4th letter (src/lib/pan.ts): P a person (a proprietor too); no PAN: "check". */
+  type: "individual" | "non_individual" | "check";
+  /** "Individual", "Company", "Firm / LLP", "Trust"…, or "No PAN" / "PAN to check". */
+  type_label: string;
+  /** Masked: "ABCPS••••K"; null when there's none on file. */
+  pan: string | null;
+  /** For the amount asked about (null without one): does a gift from this account need a PAN? */
+  pan_required: boolean | null;
 }
 
 export type PaymentStatus = "pending" | "success" | "failed";
@@ -181,9 +205,14 @@ export function getDonorStatus(mobile: string, { amount, signal }: { amount?: nu
  * scheduler issues the Donor ID a few seconds later. Never registers a mobile twice.
  */
 export function registerDonorByMobile(input: {
-  first_name: string;
-  middle_name: string;
-  last_name: string;
+  /** "organisation": a firm, company or trust (a proprietorship's trade name too) — needs its PAN. */
+  account_kind?: "person" | "organisation";
+  first_name?: string;
+  middle_name?: string;
+  last_name?: string;
+  organisation_name?: string;
+  /** Another Donor ID on a number that has one (errorCode ACCOUNT_PENDING if one is still waiting). */
+  new_account?: boolean;
   mobile: string;
   pan_no: string | null;
   /**
@@ -195,7 +224,7 @@ export function registerDonorByMobile(input: {
   state: string;
   pincode: string;
 }) {
-  return request<{ status: "registered" | "pending" }>("/donor/api/v1/register_donor_by_mobile/", {
+  return request<{ status: "registered" | "pending"; donor_id?: string }>("/donor/api/v1/register_donor_by_mobile/", {
     method: "POST",
     body: input,
   });
@@ -226,6 +255,32 @@ export async function waitForRegistration(
 }
 
 /**
+ * After registering another account on a number that has some: polls until a Donor ID appears that
+ * wasn't there before (`known`), preferring one with this name. null if none comes in time.
+ */
+export async function waitForNewAccount(
+  mobile: string,
+  known: string[],
+  name: string,
+  { amount, signal, timeoutMs = 45_000, intervalMs = 2_500 }: { amount?: number; signal?: AbortSignal; timeoutMs?: number; intervalMs?: number } = {},
+): Promise<{ status: DonorStatus; donorId: string } | null> {
+  const same = (a: string | null) => (a ?? "").trim().replace(/\s+/g, " ").toLowerCase() === name.trim().replace(/\s+/g, " ").toLowerCase();
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await sleep(intervalMs, signal);
+    try {
+      const status = await getDonorStatus(mobile, { amount, signal });
+      const fresh = (status.accounts ?? []).filter((a) => !known.includes(a.donor_id));
+      const account = fresh.find((a) => same(a.name)) ?? fresh[fresh.length - 1];
+      if (account) return { status, donorId: account.donor_id };
+    } catch (err) {
+      if (signal?.aborted) throw err;
+    }
+  }
+  return null;
+}
+
+/**
  * POST /donation_online/api/v1/create_donation_by_mobile/ — a pending `donation_online` row.
  * The API enforces the PAN rule (errorCode PAN_REQUIRED). A PAN sent here stays with the
  * donation and reaches the donor's record once the payment succeeds.
@@ -235,6 +290,8 @@ export async function createDonationByMobile(input: {
   amount: number;
   purpose_of_donation: string;
   pan_no: string | null;
+  /** Which of the number's Donor IDs gives (it must be registered with this mobile); else its first. */
+  donor_id?: string;
 }): Promise<{ id: number; donor_id: string }> {
   const rows = await request<{ id: number; donor_id: string }[]>("/donation_online/api/v1/create_donation_by_mobile/", {
     method: "POST",

@@ -49,6 +49,15 @@ One page, one form (`src/features/donate/DonateForm.tsx`):
    changes). Then the names appear:
    - **Known number:** first name, middle name and surname filled in from the donor's record, read-only, with "Not
      you? Use your own mobile number, or call us". Nothing more to fill in.
+   - **A number with several Donor IDs, or a donor giving for their firm** (owner's call, 4 Dec 2026): one mobile
+     can have a person and their proprietorship, a family, a firm, company or trust. **Who is giving?** lists the
+     number's Donor IDs — name, Donor ID, type (Individual, Company, Trust…, by the PAN) and the PAN masked as
+     `ABCPX••••Z` — and the donor picks one; with several, the choice is required. The gift, its PAN check and its
+     receipt go to that Donor ID. The last choice, **Someone else on this number**, registers another Donor ID on
+     the same mobile: **A person** (names, as for a new number) or **A firm, company or trust** (one name — a
+     proprietorship can use its trade name — and its PAN, always required: the proprietor's own for a
+     proprietorship). The address is asked for, as for a new number. A person can't give a non-individual PAN
+     ("This PAN isn't a person's…"). Someone else's registration still waiting for its Donor ID shows as "waiting".
    - **New number:** first name, middle name and surname, all required, and the **address** in four parts, all
      required: **Address** (one box for flat / house no., building or chawl, street, landmark and locality),
      **State**, **City / district** and **Pincode**. It goes with the Donor ID; the API stores the four joined:
@@ -66,8 +75,9 @@ One page, one form (`src/features/donate/DonateForm.tsx`):
        edit them by hand.
    If the check fails, the names are shown to fill in, and the app checks again when the donor presses Pay.
 3. **PAN — shown only when it's needed**, and then required, with the message "with this gift, your donations in this
-   financial year come to ₹1,000 or more…". The API decides, by mobile number (`pan_required`): the donor has no
-   PAN on file and their successful online donations in the current financial year (1 April – 31 March), **including
+   financial year come to ₹1,000 or more…". The API decides, by mobile number (`pan_required`; for a number with
+   several Donor IDs, by the one chosen): the donor has no PAN on file and their paid donations in this app (online,
+   and bank transfers and cheques entered in the admin) in the current financial year (1 April – 31 March), **including
    this gift, come to ₹1,000 or more** — exactly ₹1,000 needs one. So a new donor sees it for a gift of ₹1,000 or
    more; a returning donor sees it once this gift takes their year's total to ₹1,000 (₹600 given + ₹400 now, not
    ₹399); a donor with a PAN on file never does.
@@ -113,7 +123,8 @@ answer it with a 303 to `/receipt/:id`; on Apache, `.htaccess` serves the app fo
 
 ## Admin — /admin
 
-For the trust's staff (Dec 2026): supervision of donors and online donations. It is loaded only when someone opens
+For the trust's staff (Dec 2026): supervision of donors and online donations, and entering donations paid straight to
+the bank or by cheque. It is loaded only when someone opens
 `/admin`, so donors never download it, and it is kept out of search engines (`noindex`).
 
 The layout: an ink sidebar on desktop (Overview, Donations, Donors, who's signed in, Sign out), and an ink top bar with
@@ -148,28 +159,50 @@ the pages as tabs on phones and tablets. On phones, the tables become one card p
     counted. For any other period, by payment date.
     In the month chart a receipt or payment dated outside the year counts in its first or last month. With an API
     from before this, Received is online donations only and there's no Tally card.
+    Bank transfers and cheques entered here (below) count with the online donations: when there are any, the first
+    line is "Donations in this app, paid", split into Easebuzz and "entered here". One the old panel also receipts
+    with the same UTR or cheque no. is counted once.
   - **Received by month** and **by cause:** online donations and the other receipts, stacked (navy and marigold).
     Months have each month's figures on hover or keyboard focus, and a table view; causes are largest first, with
     each one's share (a receipt's "Donation type" counts under the cause of the same name).
   - **Recent donations:** the latest six, and **Top donors** of this financial year.
 - **Donations:** Paid / Pending / Failed tabs and a search box (name, Donor ID, mobile, order id, Easebuzz id or
-  trust transaction number). The table has a **Donor ID** column. **Filters** opens date, cause, amount, PAN given
-  and sort; the filters in use show as chips, each removable. Page through, and **Download CSV** (up to 5,000 rows).
+  trust transaction number). The table has a **Donor ID** column. **Filters** opens date, cause, amount, PAN given,
+  how it was paid (online, or bank or cheque entered here) and sort; the filters in use show as chips, each
+  removable. Page through, and **Download CSV** (up to 5,000 rows).
   **Details** opens a side panel: amount, status, the donor, payment mode and every reference, each with a copy
   button. A paid donation has **Receipt** (below). A pending payment has **Check with Easebuzz**: the API asks
   Easebuzz now (checkouts up to 30 days old) and records what it reports, as the webhook would.
-- **Donors:** PAN tabs (on file, not on file, needed) and a search box (name, Donor ID, mobile, PAN or email), with a
-  **Donor ID** column. **Filters** opens state, given online (this financial year, or never), date registered and
-  sort. Download CSV.
-- **A donor:** a profile with the Donor ID (copy), Call and WhatsApp; their details (no Aadhaar) and totals; and tabs
-  for every online donation (each paid one with its **Receipt**) and the receipts issued in the old admin panel.
+- **Record a donation** (on Donations, and on a donor's page for that donor; owner's call, 4 Dec 2026): for money
+  paid straight to the trust's bank account (NEFT, RTGS, IMPS, UPI) or by cheque. The donor (searched by name, Donor
+  ID, mobile or PAN — someone without a Donor ID is registered in the old admin panel first), **Bank transfer / UPI**
+  or **Cheque**, the UTR or cheque no., amount, date (1 April 2023 to today), cause, a note, and the PAN if there's
+  none on file. It's saved as a paid donation in this app (`donation_online`, `payment_mode` `bank_transfer` /
+  `cheque`, the UTR or cheque no. in `merchant_txn_id`), so it has the **ONL- receipt**, counts toward the donor's
+  PAN rule and in the dashboard. The API refuses a UTR already recorded (online or here) and a cheque no. already
+  recorded for that donor; if the old panel has a receipt with that UTR or cheque no., it says which, and the admin
+  can still record it ("Record it anyway") if it's a different payment. An entry made by mistake has **Cancel this
+  entry** in its side panel (two steps; it leaves the lists and totals). Online donations can't be cancelled.
+- **Donors:** PAN tabs (on file, not on file, needed), **type** tabs with counts — Individual, Non-individual, PAN to
+  check — and a search box (name, Donor ID, mobile, PAN or email), with **Donor ID** and **Type** columns. Type is by
+  the PAN's 4th letter (owner's call, 4 Dec 2026): **P** is an individual — a proprietor too, whose proprietorship
+  uses their PAN; **C** company, **F** firm / LLP, **T** trust, **H** HUF, **A**, **B**, **G**, **J**, **L** the
+  other non-individuals, each shown by name; no PAN, or another letter, is "PAN to check". No column was added: it's
+  read from `pan_no` each time. A mobile with several Donor IDs says "N Donor IDs" (click: lists them all).
+  **Filters** opens state, given online (this financial year, or never), date registered and sort. Download CSV
+  (with type and Donor IDs on the mobile).
+- **A donor:** a profile with the Donor ID (copy), **Record a donation**, Call and WhatsApp; their details (no
+  Aadhaar), type and totals; **Other Donor IDs on this mobile** (each linked, "same PAN" for a person and their
+  proprietorship); and tabs for every donation in this app (online, and bank or cheque "Entered here"; each paid one
+  with its **Receipt**) and the receipts issued in the old admin panel.
 
 **Receipts** (owner's call, 3 Dec 2026). Every paid online donation has **Receipt**: in the Donations table, in its
 side panel and on the donor's page. It downloads the trust's 80G donation receipt as a PDF
 (`src/features/admin/receipt-pdf.ts`), in the old panel's layout (`sarvam_donation_management/public/pdf_file.js`):
 A5 landscape; the donor's name, Donor ID, mobile, PAN (the one given with the donation, else the one on file) and
 address; receipt no., date, amount in figures and words, donation type, mode and transaction no. (Easebuzz id); and
-the old receipts' 80G notes, word for word.
+the old receipts' 80G notes, word for word. For a bank transfer or cheque entered here, the transaction no. is the
+UTR ("Cheque No." for a cheque), and there's no "Payments processed by Easebuzz" line.
 
 - **Receipt no. is `ONL-<donation no.>`**, a series of its own, so it never clashes with the old panel's numbers.
   The receipt date is the donation's date, so the same donation always gives the same receipt.
@@ -179,7 +212,7 @@ the old receipts' 80G notes, word for word.
   two. On the donor's page, a donation whose payment reference matches an old-panel receipt's transaction no. says
   "Also receipted in the old panel: no. …".
 
-Everything is read-only apart from Check with Easebuzz.
+Everything is read-only apart from Check with Easebuzz, Record a donation and cancelling an entry made here.
 
 **Sign-in.** The username and password live in the **API's** `.env`, next to `app.js` and never in git (see
 `sarvam_donation_management/.env.example`):
@@ -203,14 +236,15 @@ with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 
 | Call | Endpoint | Notes |
 | --- | --- | --- |
-| Is this mobile registered? Does this gift need a PAN? | `GET /donor/api/v1/get_donor_status_by_mobile/?mobile=&amount=` | **New.** Returns `registered`, `registration_pending`, `name` (`{first_name, middle_name, last_name}` registered to the number, `null` for a new one — split from `full_name` for older records), `pan_required` (for `amount`; `null` without one), `financial_year`, `pan_required_from`. The name is the only personal detail (no PAN, Donor ID, address or yearly total) — anyone who types a number sees the name on it (owner's call, 27 Nov 2026). `pan_required` is the same yes/no that creating the donation gives. |
-| Register a donor | `POST /donor/api/v1/register_donor_by_mobile/` | **New.** `{first_name, middle_name, last_name, mobile, pan_no?, address, city, state, pincode}` (all three names required; for a new donor all four address parts too — address up to 200 characters, city up to 60, 6-digit pincode, a state from the API's `INDIAN_STATES_LIST`, and — for every state but "Other" — a city that is one of that state's districts and a pincode starting like that state's, from `constants/india_places.json`; 255 characters in all, else `INVALID_ADDRESS`) → `{status: "registered" \| "pending"}`. Writes `donors_registration`; never registers a mobile (or PAN) twice. A PAN here only finds an existing donor — it isn't stored. |
-| Create the donation | `POST /donation_online/api/v1/create_donation_by_mobile/` | **New.** `{mobile, amount, purpose_of_donation, pan_no?}` → the `donation_online` row. Enforces the PAN rule (`errorCode: PAN_REQUIRED`); a PAN given is kept on the donation (`pan_no`), refused if it's another donor's. |
+| Is this mobile registered? Does this gift need a PAN? | `GET /donor/api/v1/get_donor_status_by_mobile/?mobile=&amount=` | **New.** Returns `registered`, `registration_pending`, `name` (`{first_name, middle_name, last_name}` registered to the number, `null` for a new one — split from `full_name` for older records), `pan_required` (for `amount`; `null` without one), `financial_year`, `pan_required_from`; and (4 Dec 2026) `accounts` — each Donor ID on the number: `{donor_id, name, type, type_label, pan, pan_required}`, the PAN masked (`ABCPX••••Z`) — and `pending_accounts` (`[{name}]`, registrations waiting for a Donor ID). `name` and `pan_required` are the first account's. Anyone who types a number sees the names, Donor IDs, types and masked PANs on it (owner's calls, 27 Nov and 4 Dec 2026) — never the full PAN, address or yearly total. `pan_required` is the same yes/no that creating the donation gives. |
+| Register a donor | `POST /donor/api/v1/register_donor_by_mobile/` | **New.** `{first_name, middle_name, last_name, mobile, pan_no?, address, city, state, pincode}` (all three names required; for a new donor all four address parts too — address up to 200 characters, city up to 60, 6-digit pincode, a state from the API's `INDIAN_STATES_LIST`, and — for every state but "Other" — a city that is one of that state's districts and a pincode starting like that state's, from `constants/india_places.json`; 255 characters in all, else `INVALID_ADDRESS`) → `{status: "registered" \| "pending", donor_id?}`. Writes `donors_registration`; never registers a mobile (or PAN) twice. A PAN here only finds an existing donor — it isn't stored. **Another Donor ID on the same number** (4 Dec 2026): `new_account: true`, with `account_kind: "person"` (the names) or `"organisation"` (`organisation_name`, and `pan_no` required — `PAN_REQUIRED`); a person's PAN must be an individual's (`PAN_NOT_A_PERSON`), up to 10 Donor IDs a number (`TOO_MANY_ACCOUNTS`), one waiting registration at a time (`ACCOUNT_PENDING`), and a PAN on another mobile's donor is refused (`PAN_BELONGS_TO_ANOTHER_DONOR`). The same name again answers with the existing Donor ID. |
+| Create the donation | `POST /donation_online/api/v1/create_donation_by_mobile/` | **New.** `{mobile, amount, purpose_of_donation, pan_no?, donor_id?}` → the `donation_online` row. `donor_id` (4 Dec 2026) picks one of the number's Donor IDs (else `DONOR_NOT_FOUND`); without it, the number's first. Enforces the PAN rule (`errorCode: PAN_REQUIRED`); a PAN given is kept on the donation (`pan_no`), refused if it's on a donor with another mobile. |
 | Start Easebuzz | `POST /payment_integration/api/v1/easebuzz_checkout` | Existing, **changed**: charges the donation's saved amount — refuses a different one (`AMOUNT_MISMATCH`), an unknown donation (`DONATION_NOT_FOUND`) or one already paid (`ALREADY_PAID`). When Easebuzz is down, slow (15 s) or refuses, answers `EASEBUZZ_UNREACHABLE` / `EASEBUZZ_TIMEOUT` / `EASEBUZZ_ERROR` (HTTP 502) — before, an unreachable Easebuzz crashed the whole API process. |
 | Payment status | `GET /donation_online/api/v1/get_donation_online/:id/` | Existing. Updated by Easebuzz's webhook + the API's scheduler (which also asks Easebuzz about payments the webhook missed). |
 | Check a payment now | `POST /payment_integration/api/v1/easebuzz_verify_payment/` | **New** (30 Nov 2026). `{donation_online_id}` → first asks Easebuzz about the donation's unsettled orders and records the answer as the webhook would (same rules as the scheduler's status check, from the moment of checkout), then answers with the same record as `get_donation_online`. Each order is asked about at most once every 4 s, at most 5 questions to Easebuzz at a time, 8 s limit; if Easebuzz is slow or down, it still answers with the record. The receipt page uses it for every check, falling back to `get_donation_online` on an API without it. |
 | Admin sign-in | `POST /donation_admin/api/v1/login/` | **New** (Dec 2026). `{username, password}` → `{token, expires_at, username}`, checked against the API's `.env` (`src/donation_admin/admin_common.js`). `WRONG_LOGIN` (401), `TOO_MANY_ATTEMPTS` (429), `ADMIN_NOT_SET_UP` (503). |
-| Admin data | `GET /donation_admin/api/v1/summary/`, `/donations/`, `/donors/`, `/donors/:donor_id/`; `POST /donations/:id/check/` | **New** (Dec 2026). All need `Authorization: Bearer <token>` (else 401 `NOT_SIGNED_IN`). Filters and shapes are described at the top of each file in `src/donation_admin/`; `summary` includes the tally (`received`, `receipts`: `admin_tally.js`). All read-only, except `check`, which asks Easebuzz and records the answer as the webhook would. |
+| Admin data | `GET /donation_admin/api/v1/summary/`, `/donations/`, `/donors/`, `/donors/:donor_id/`; `POST /donations/:id/check/` | **New** (Dec 2026). All need `Authorization: Bearer <token>` (else 401 `NOT_SIGNED_IN`). Filters and shapes are described at the top of each file in `src/donation_admin/`; `summary` includes the tally (`received`, `receipts`: `admin_tally.js`). `donors` takes `type` (`individual` / `non_individual` / `check`) and returns each row's `pan_type` and `accounts_on_mobile`, and `types` counts; `donations` takes `source` (`online` / `admin`). All read-only, except `check`, which asks Easebuzz and records the answer as the webhook would. |
+| Admin: record, cancel | `POST /donation_admin/api/v1/donations/`; `POST /donations/:id/cancel/` | **New** (4 Dec 2026, `admin_record_donation.js`, `admin_cancel_donation.js`). `{donor_id, amount, date, mode: "bank_transfer" \| "cheque", reference, purpose_of_donation, pan_no?, note?, allow_receipted?}` → 201 `{id, …, pan_needed, financial_year, fy_total}`; a paid `donation_online` row with `created_by = donation_admin:<username>`, then the PAN hand-over. Refuses `DUPLICATE_REFERENCE`, `ALREADY_RECEIPTED` (an old-panel receipt with that reference — unless `allow_receipted`), `PAN_DIFFERS`, `PAN_BELONGS_TO_ANOTHER_DONOR`, `INVALID_*`. Cancel marks such an entry obsolete (`is_obsolete = 1`); anything else is `NOT_AN_ADMIN_ENTRY` (404). |
 
 The three new endpoints live in `sarvam_donation_management/src/donor/` and `src/donation_online/`; the shared rules
 (PAN at ₹1,000 or more, financial year, mobile matching, PAN hand-over) are in `src/donor/donor_by_mobile_helpers.js`.
@@ -256,7 +290,14 @@ How the data lands:
   `General Donation` (the value already used for open gifts). `Spirituality` is the cause now called **Mental Health**
   (owner, 2 Dec 2026: "we don't use the word Spirituality"): only its name changed, so its saved value, like its
   link slug `spirituality`, stays as it was, and earlier donations and the old admin panel still match it.
-- The financial-year total counts `donation_online` rows with `payment_status = 'success'` for that Donor ID.
+- The financial-year total counts `donation_online` rows with `payment_status = 'success'` for that Donor ID — bank
+  transfers and cheques entered in the admin included.
+- **One mobile, several Donor IDs; one PAN, several Donor IDs** (owner, 4 Dec 2026: "a donor can be a individual or
+  proprietor in both the scenario he/she will use same mobile number"). A proprietorship has no PAN of its own, so
+  a person's Donor ID and their proprietorship's share both the mobile and the PAN. So a PAN may sit on several
+  Donor IDs **only when they share the mobile**; one on a donor with another mobile is still refused
+  (`panBelongsToAnotherDonor`, `applyDonationPan`). The live data already has 8 PANs on 17 Donor IDs, each on one
+  mobile (checked 4 Dec 2026).
 
 ## Connected to the main site
 
@@ -294,7 +335,8 @@ The form needs the three new endpoints. Until the API server has them, every pay
    maintenance_job_scheduler.js                      (changed — PAN hand-over; pending payments; runs the status check)
    router/index.js                                   (changed — 1 line: the admin routes)
    router/donation_admin.js                          (new — the admin routes)
-   src/donation_admin/*.js                           (new — 8 files: sign-in, the admin pages' data and the tally)
+   src/donation_admin/*.js                           (new — 10 files: sign-in, the admin pages' data, the tally,
+                                                      and recording / cancelling a bank transfer or cheque)
    ```
 
 3. **Check** `APP_BASE_DOMAIN` in the server's `appconfig/<env>/env_config.yaml` is this app's address
